@@ -96,6 +96,7 @@ packages/docs-tooling/src/lark/                                # 认得 Docs 指
 | 09 | [错误目录](./09-error-catalog.md) | 统一的错误码、提示与应改的文件 | 各场景的“出错时” | Phase 1a 起 |
 | 10 | [SDK Reference：从 web-content 生成（Rust 试点）](./10-sdk-reference.md) | 手册配置、整本手册的生成与 lock、Cloud 差异、接入 Fetch 与上线；草稿，待与文档负责人确认 | [SDK Reference 产品需求](../prd/sdk-reference.md)（草稿） | 待定 |
 | 11 | [中文 Guides 翻译与发布](./11-zh-cn-translation-pipeline.md) | 人审门禁、英文基线、增量翻译、通道提升与逐页切流 | 中文 Guides 迁移与维护 | 试点设计 |
+| 12 | [全 SDK 共用的云侧内容提案 Agent](./12-sdk-cloud-content-agent.md) | 面向所有当前及未来 SDK Reference 的云侧内容提案架构、真值源分层、跨仓埋点协议与 `cloud_pages` 源码感知 | [SDK Reference 产品需求](../prd/sdk-reference.md) | 规划定稿 |
 
 ## 每篇的结构
 

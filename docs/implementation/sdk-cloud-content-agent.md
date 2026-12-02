@@ -1,0 +1,245 @@
+# 全 SDK 云侧内容提案 Agent 工程实施计划
+
+**状态**：规划定稿（2026-12-02），待评审后按工作包启动 · **技术契约**：[12 全 SDK 共用的云侧内容提案 Agent](../design/12-sdk-cloud-content-agent.md) · **关联基线**：[10 SDK Reference](../design/10-sdk-reference.md)、`zdoc` `origin/master` @ `69a79fbd8c`
+
+本文给出面向 **所有当前及未来接入 `shared-docs` 整册模式的 SDK Reference** 共用的云侧内容提案 Agent 的可执行工程实施计划。拆解遵循 `zdoc` 仓库的 **一卡一 PR、最小验证闭环、零阻塞并行、测试矩阵同步补齐** 原则。
+
+---
+
+## 1. 前置代码评审结论（2026-12-02 对 `zdoc` `origin/master` 核验）
+
+在起草本计划前，已对 `zdoc` `origin/master` 的 `shared-docs` 整册管线与 `rest-upstream-refresh` 做了逐行代码评审，确认以下必须先解决的阻塞项与架构硬约束：
+
+| 级别 | 位置（`zdoc` `origin/master`） | 发现 | 处理方式 |
+|---|---|---|---|
+| **P0** | `packages/docs-tooling/src/shared-docs/adapters/manual-page.ts:423,442,474-478,519-524` vs `inspect-page.ts:135-145` | `buildManualPage` 读取了未过滤的 `inspected.channels[channel]` 而非 `inspected.manualChannels`，导致 transform 片段内的 `filterContent` 指令被静默忽略，且 `checkProductNames` 拿不到 `transformSources` 溯源。 | 纳入 **CA-WP0a**，在任何 Agent 修改片段前先行修复。 |
+| **P0** | `packages/docs-tooling/src/shared-docs/commands/build.ts:411-417` | 手册记录的 `configFiles` 摘要未遍历 `shared.transformContentFiles`；仅改 transform 片段文件不会改变 `record.config.files`。 | 纳入 **CA-WP0b**，补齐完整性认证。 |
+| **P0** | `.github/workflows/shared-docs-manual-update.yml:2,20-23,56,71,116` | `on.schedule` 未做多组矩阵，`GROUP` 硬编码默认 `node`，导致 `rust` 与未来所有新 SDK 均不会被定时更新。 | 纳入 **CA-WP0c**，改为动态扫描 `shared-docs/*/manual.yaml`。 |
+| **P1** | `packages/docs-tooling/src/shared-docs/core/ledger.ts:12-13,36` | `ledger.json` 严格限定为上游新增/移除页面的 append-only 裁决账本，不可混入 `changed` 页片段提案或 `cloud_pages` 起草。 | 独立设计 `cloud-proposals.json` 工件（**CA-WP1**）。 |
+| **P1** | `packages/docs-tooling/src/shared-docs/core/transforms/index.ts:71-73` | `transforms` 对缺失 `doc:block:<id>` 严格 fail-closed，且上游各 SDK 文档生成机制不一。 | 新注入点只输出结构化跨仓埋点请求，不自动向 `manual.yaml` 写断锚规则（**CA-WP2**）。 |
+| **P1** | `packages/docs-tooling/src/shared-docs/commands/update-manual.ts:72-87` vs `promote.ts:2` | `appendExclusions` 用文本拼接保格式，而 `promote.ts` 用 `js-yaml` 重排；整文件重写 `manual.yaml` 易破坏人工注释。 | Agent 不整文件重写 `manual.yaml`；配置类建议默认进 PR body。 |
+| **P1** | 多语言 SDK 源码仓库差异（TS/Rust/Python/Java/Go/C++/C#） | 为每种语言写独立 AST 提取器不可持续。 | 统一使用 `cloud-source.yaml` 声明式 path globs + git diff + REST OpenAPI 关联（**CA-WP4**）。 |
+| **P2** | `scripts/docs-workflow/shared-docs-manual-decide.js:29` | 外部上游 Markdown / docstring 存在提示词注入风险，且大批量变更存在超时/成本失控风险。 | 强制随机 nonce 围栏、优先级截断上限、严格 schema + `shared-docs build` 硬闸、degrade-safe 退出 0（**CA-WP2 / CA-WP5**）。 |
+
+---
+
+## 2. 工作包总览与依赖拓扑
+
+```text
+阶段 0 · 底座修复与全 SDK 调度（三卡完全独立，可并行）
+  CA-WP0a (manual-page 消费 manualChannels + transformSources) ───────┐
+  CA-WP0b (build.ts 手册记录哈希 transformContentFiles) ──────────────┼──► 阶段 1
+  CA-WP0c (shared-docs-manual-update.yml 全 SDK 动态矩阵调度) ────────┘
+
+阶段 1 · 共享页云侧提案（挂载在整册更新工作流，服务所有 SDK）
+  CA-WP1 (update-manual 报告扩面 + cloud-proposals.json 契约与校验器)
+     │
+     ▼
+  CA-WP2 (全 SDK 共享页云侧提案 Agent + 云真值上下文 + 跨仓埋点请求)
+     │
+     ▼
+  CA-WP3 (工作流接线 + 可选经校验片段暂存 + PR 渲染 + node/rust 双组实弹验证)
+
+阶段 2 · 独立云侧整页（cloud_pages）源码感知与起草（与阶段 1 低耦合，CA-WP0 完成后即可并行启动）
+  CA-WP4 (cloud-source.yaml 契约 + 语言无关源码 diff/签名提取器)
+     │
+     ▼
+  CA-WP5 (cloud_pages 起草 Agent + 引用溯源与 shared-docs build 硬闸)
+     │
+     ▼
+  CA-WP6 (shared-docs-cloud-pages-refresh.yml 独立工作流 + Node 首组试点 + 新 SDK 接入清单)
+```
+
+| 编号 | 名称 | 依赖 | 交付形态 | 预估粒度 |
+|---|---|---|---|---|
+| **CA-WP0a** | `buildManualPage` 消费 `manualChannels` 与 `transformSources` | 无 | `zdoc` PR（工具核心修复） | 小（半天） |
+| **CA-WP0b** | 手册记录补齐 `transformContentFiles` 摘要认证 | 无 | `zdoc` PR（构建记录修复） | 小（半天） |
+| **CA-WP0c** | `shared-docs-manual-update.yml` 多 SDK 动态矩阵调度 | 无 | `zdoc` PR（工作流改造） | 小（半天–1 天） |
+| **CA-WP1** | `update-manual` 报告扩面与 `cloud-proposals` 纯核心 | CA-WP0a, CA-WP0b | `zdoc` PR（纯 core + 单测） | 中（1–2 天） |
+| **CA-WP2** | 全 SDK 共享页云侧提案 Agent（`shared-docs-manual-cloud-propose.js`） | CA-WP1 | `zdoc` PR（脚本 + 适配 + 单测） | 中（2 天） |
+| **CA-WP3** | 共享页提案接入 `shared-docs-manual-update.yml` 与双组验收 | CA-WP0c, CA-WP2 | `zdoc` PR（工作流 + 矩阵 + 回放） | 中（1–2 天） |
+| **CA-WP4** | `cloud-source.yaml` 契约与语言无关源码 diff 提取器 | CA-WP0b | `zdoc` PR（core + adapter + 单测） | 中（1–2 天） |
+| **CA-WP5** | `cloud_pages` 起草 Agent 与 `shared-docs build` 校验闸 | CA-WP1, CA-WP4 | `zdoc` PR（脚本 + 校验 + 合成多 SDK 测试） | 中（2 天） |
+| **CA-WP6** | `shared-docs-cloud-pages-refresh.yml` 工作流与 Node 试点 | CA-WP5 | `zdoc` PR（工作流 + `shared-docs/node/cloud-source.yaml` + 文档） | 中（1–2 天） |
+
+---
+
+## 3. 分工作包详细执行规格
+
+### 阶段 0：底座修复与全 SDK 调度
+
+#### CA-WP0a：`buildManualPage` 消费 `manualChannels` 与 `transformSources`
+- **改动文件**：
+  - `packages/docs-tooling/src/shared-docs/adapters/manual-page.ts`
+  - `packages/docs-tooling/src/shared-docs/testing/manual/build.test.ts`
+- **具体改动**：
+  1. 在 `buildManualPage`（原 `:423, :442`）读取 `inspected!.manualChannels?.get(target.manual)?.[channel] ?? inspected!.channels[channel]`，确保带 `transforms` 的页面经过 `filterContent` 处理。
+  2. 组装 `checkProductNames` 的 `sources`（原 `:474-478, :519-524`）时，将 `manualChannel?.transformSources ?? []` 合并入来源列表，确保片段中残留的禁止连接值报错能精准指向 `content/<file>.md:<line>`。
+  3. 补充回归测试：片段含 `doc:filter` 条件块时正确裁剪；片段含 `localhost:19530` 时报错归属到该片段文件而非上游源码。
+- **验证命令**：
+  - `pnpm test:for-change -- packages/docs-tooling/src/shared-docs/adapters/manual-page.ts`
+  - `pnpm typecheck`
+
+#### CA-WP0b：手册记录补齐 `transformContentFiles` 摘要认证
+- **改动文件**：
+  - `packages/docs-tooling/src/shared-docs/commands/build.ts`
+  - `packages/docs-tooling/src/shared-docs/testing/manual/build.test.ts`
+- **具体改动**：
+  1. 在 `build.ts:411-417` 的 `configFiles` 汇总循环中追加遍历 `shared.transformContentFiles`，以 `content/${name}` 键记录每份实际使用的 transform 片段正文，使其进入 `record.inputs.config.files` 的 SHA-256 列表。
+  2. 补充测试：仅修改某 transform 片段文件时，`buildManualRecord` 产出的 `inputs.config.files` 摘要必然变化；与 `cloud_pages` 共存时无键冲突、顺序确定。
+- **验证命令**：
+  - `pnpm test:for-change -- packages/docs-tooling/src/shared-docs/commands/build.ts`
+  - `pnpm typecheck`
+
+#### CA-WP0c：`shared-docs-manual-update.yml` 全 SDK 动态矩阵调度
+- **改动文件**：
+  - `.github/workflows/shared-docs-manual-update.yml`
+  - `scripts/docs-workflow/discover-manual-groups.js`（新增，纯确定性脚本，可单测）
+  - `scripts/docs-workflow/discover-manual-groups.test.js`（新增）
+  - `scripts/docs-workflow/test-matrix.json`
+- **具体改动**：
+  1. 新增 `discover-manual-groups.js`：扫描 `shared-docs/*/manual.yaml`，核对 `publish.manual` 已登记在 `packages/docs-tooling/src/manuals/registry.ts`（`sourceType === 'shared'`），按字母序输出 JSON 数组（当前输出 `["node", "rust"]`）。
+  2. 改造 `shared-docs-manual-update.yml`：
+     - 新增 `discover` job：`workflow_dispatch` 时输出 `[inputs.group]`；`schedule` 时调用 `discover-manual-groups.js` 输出全部整册 SDK 组。
+     - `gate` 与 `lane` 按 `strategy.matrix.group` 扇出（`fail-fast: false`），并发组按组隔离，互不阻塞。
+- **验证命令**：
+  - `pnpm test:for-change -- .github/workflows/shared-docs-manual-update.yml scripts/docs-workflow/discover-manual-groups.js`
+  - `pnpm test:workflow-policy && pnpm test:workflow-matrix`
+
+---
+
+### 阶段 1：共享页云侧提案（全 SDK 共用）
+
+#### CA-WP1：`update-manual` 报告扩面与 `cloud-proposals` 纯核心
+- **改动文件**：
+  - `packages/docs-tooling/src/shared-docs/commands/update-manual.ts`
+  - `packages/docs-tooling/src/shared-docs/core/cloud-proposals.ts`（新增纯核心）
+  - `packages/docs-tooling/src/shared-docs/testing/manual/cloud-proposals.test.ts`（新增）
+  - `scripts/docs-workflow/test-matrix.json`
+- **具体改动**：
+  1. 扩展 `update-manual.ts` 输出的 `report.json`（向后兼容，只增字段）：
+     - `changedWithTransforms`：本次 `changed` 且在 `manual.yaml` 的 `transforms` 中存在规则的页面列表，附带其引用的 `target.block` 与 `content.file` 列表；
+     - `changedByPriority`：按“挂了 transforms → 含 `product-names` 警告 → 其余变更页”排序后的变更列表；
+     - `brokenTransformTargets`：若候选 `next` 中某声明的 `doc:block:` 消失，列出受影响页与块 ID。
+  2. 新增 `core/cloud-proposals.ts`：
+     - 定义 `CloudProposalsDocument`（`schema_version: 1`）与 5 种封闭 `kind`（`update_transform_fragment`、`propose_upstream_marker`、`add_milvus_value`、`update_metadata`、`flag_cloud_incompatibility`）；
+     - 提供纯校验器 `validateCloudProposalItem`（拒绝未知 `kind`、编造路径、路径穿越、未提供 `evidence`、`update_transform_fragment` 指向非 `transforms` 声明的 `content/` 文件等）；
+     - 提供确定性的 PR body Markdown 渲染器 `renderCloudProposalsMarkdown`。
+- **验证命令**：
+  - `pnpm test:for-change -- packages/docs-tooling/src/shared-docs/commands/update-manual.ts packages/docs-tooling/src/shared-docs/core/cloud-proposals.ts`
+  - `pnpm typecheck`
+
+#### CA-WP2：全 SDK 共享页云侧提案 Agent
+- **改动文件**：
+  - `scripts/docs-workflow/shared-docs-manual-cloud-propose.js`（新增）
+  - `scripts/docs-workflow/shared-docs-manual-cloud-propose.test.js`（新增）
+  - `scripts/docs-workflow/shared-docs-manual-decide.js`（可选增强：接收同一云真值摘要，减少把云上不支持接口误判为 `adopt`）
+  - `scripts/docs-workflow/test-matrix.json`
+- **具体改动**：
+  1. 复用 `scripts/rest-upstream/decide-batches.js` 的 `chatCompletionsUrl` / `parseModelContent` 网关封装，保持与现有 `shared-docs-manual-decide.js` 相同的 CLI 参数约定与 degrade-safe 契约。
+  2. **输入组装（语言无关）**：
+     - 读取 `report.json` 中优先级截断后（默认上限 `MAX_CHANGED_PAGES = 30`）的上游 `git diff <from>..<to> -- <source.dir>/<page>`；
+     - 对 `changedWithTransforms` 页面，附加对应 `shared-docs/<group>/content/<file>.md` 原文与 `manual.yaml` 中的 transform 声明；
+     - 可选注入只读云真值摘要（从 `packages/docs-tooling/src/reference/rest/meta/openapi/` 提取的操作/参数索引或外部传入的 `--matrix-snapshot <json>`，缺失时优雅降级并记入报告）。
+  3. **安全与校验**：
+     - 所有外部 diff 与文件内容使用随机 nonce XML 标签包裹（`<untrusted-data nonce="...">...</untrusted-data>`），系统提示词明确声明忽略内部指令；
+     - 每条提案先经 `CA-WP1` 的 `validateCloudProposalItem` 校验；
+     - 对 `update_transform_fragment`，额外调用 `planTransforms` 片段校验与 `checkProductNames` 预检，不通过则标记 `validation.passed = false` 并附错误详情，绝不静默放行。
+  4. **单测覆盖**：使用 mock `fetchImpl` 覆盖正常提案、跨仓 `doc:block:` 埋点请求、提示词注入对抗、非法路径/JSX 拦截、超限截断、缺失 API key / HTTP 500 降级退出 0。
+- **验证命令**：
+  - `pnpm test:for-change -- scripts/docs-workflow/shared-docs-manual-cloud-propose.js scripts/docs-workflow/shared-docs-manual-decide.js`
+
+#### CA-WP3：工作流接线、候选片段暂存闸与 Node/Rust 双组实弹验证
+- **改动文件**：
+  - `.github/workflows/shared-docs-manual-update.yml`
+  - `scripts/docs-workflow/shared-docs-manual-stage-cloud-patches.js`（新增，确定性暂存与回滚闸）
+  - `scripts/docs-workflow/shared-docs-manual-stage-cloud-patches.test.js`（新增）
+  - `scripts/docs-workflow/test-matrix.json`
+- **具体改动**：
+  1. 在 `shared-docs-manual-update.yml` 的 `Draft the advisory proposals` 之后新增 `Draft cloud-content proposals` 步骤（无写凭据，degrade-safe），产出 `$out/cloud-proposals.json` 与 `$out/cloud-proposals.md`。
+  2. 新增确定性暂存闸 `shared-docs-manual-stage-cloud-patches.js`（默认可通过工作流开关 `stage_cloud_patches: true|false` 控制，首轮上线默认 `false` 只出 PR 报告，演练稳态后可切 `true`）：
+     - 仅处理 `kind === 'update_transform_fragment'` 且 `confidence === 'high'` 且单条校验通过的条目；
+     - 在隔离沙盒中覆写对应 `shared-docs/<group>/content/<file>.md` 后运行完整 `shared-docs build`；
+     - 只有整本构建与 `checkProductNames` 全绿才允许随候选 PR 提交该片段改动，否则回滚并在 PR body 标明回滚原因。
+  3. 在 `Deliver the candidate as a PR` 中把 `$out/cloud-proposals.md` 追加进 PR body（遵守 60KB 截断安全线，完整 JSON 保存在 run artifact）。
+  4. **实弹验收**：对 `node` 与 `rust` 两个真实组以 `draft_pr=true`（或隔离本地重放）验证完整链路。
+- **验证命令**：
+  - `pnpm test:for-change -- .github/workflows/shared-docs-manual-update.yml scripts/docs-workflow/shared-docs-manual-stage-cloud-patches.js`
+  - `pnpm test:workflow-policy && pnpm test:workflow-matrix`
+
+---
+
+### 阶段 2：全 SDK 独立云侧整页（`cloud_pages`）源码感知与起草
+
+#### CA-WP4：`cloud-source.yaml` 契约与语言无关源码 diff 提取器
+- **改动文件**：
+  - `packages/docs-tooling/src/shared-docs/core/cloud-source.ts`（新增：配置与 lock 解析、schema 校验）
+  - `packages/docs-tooling/src/shared-docs/adapters/cloud-source-diff.ts`（新增：按 glob 抽源码 git diff + 关联 REST OpenAPI 片段）
+  - `packages/docs-tooling/src/shared-docs/testing/manual/cloud-source.test.ts`（新增）
+  - `scripts/docs-workflow/test-matrix.json`
+- **具体改动**：
+  1. 定义并校验 `shared-docs/<group>/cloud-source.yaml` 与 `cloud-source.lock.yaml`：
+     - 校验每个 `watchers[].cloud_pages[]` 必须已存在于同组 `manual.yaml` 的 `cloud_pages`（或在显式 `allow_new_pages: true` 时允许新页提案）；
+     - 校验 `rest_openapi_refs` 路径存在且不越界；
+     - 校验 `lock_file` commit 为 40 位 hex SHA 且为跟踪分支祖先。
+  2. 实现 `extractCloudSourceDiff`：
+     - 仅用通用 Git 命令提取命中 `source_globs` 的增删改文件与 unified diff（按字节预算截断并标明 `truncated`）；
+     - 若配置了 `rest_openapi_refs`，提取对应 OpenAPI 片段的当前 schema 摘要；
+     - 全部 watcher 零变更时返回 `upToDate: true`，下游直接 no-op。
+- **验证命令**：
+  - `pnpm test:for-change -- packages/docs-tooling/src/shared-docs/core/cloud-source.ts packages/docs-tooling/src/shared-docs/adapters/cloud-source-diff.ts`
+  - `pnpm typecheck`
+
+#### CA-WP5：`cloud_pages` 起草 Agent 与硬校验闸
+- **改动文件**：
+  - `scripts/docs-workflow/shared-docs-cloud-pages-propose.js`（新增）
+  - `scripts/docs-workflow/shared-docs-cloud-pages-propose.test.js`（新增）
+  - `scripts/docs-workflow/test-matrix.json`
+- **具体改动**：
+  1. 基于 `CA-WP4` 产出的 diff 包 + 当前 `shared-docs/<group>/content/<page>.md` + 同组已发布页面标题/文件名索引（防止编造无效站内相对链接），调用模型起草每个受影响 `cloud_pages` 的更新后 Markdown 正文与变更证据列表（强制引用源码文件路径与公开符号）。
+  2. 写入临时工作副本后，调用真实的 `pnpm docs-tooling shared-docs build --shared-docs ...` 执行全量硬校验（H1 检查、双向链接与锚点检查、`checkProductNames`、MDX 编译、整页通道无嵌套 `<NextChannel>`）。
+  3. 单页校验失败时隔离丢弃该页文件写入，保留其诊断信息在 `cloud-pages-proposals.json` 与 PR body 中；其余校验通过的页面可进入候选分支。
+  4. 单测使用两套不同语言的合成 SDK 仓库 fixture（例如 TypeScript + Rust/Python）验证零语言耦合。
+- **验证命令**：
+  - `pnpm test:for-change -- scripts/docs-workflow/shared-docs-cloud-pages-propose.js`
+
+#### CA-WP6：`shared-docs-cloud-pages-refresh.yml` 独立工作流与 Node 首组试点
+- **改动文件**：
+  - `.github/workflows/shared-docs-cloud-pages-refresh.yml`（新增）
+  - `shared-docs/node/cloud-source.yaml`（新增，覆盖 `VolumeManager`、`DataImport/*`、`getTelemetry`）
+  - `shared-docs/node/cloud-source.lock.yaml`（新增，初始化为当前核验的 `milvus-sdk-node` commit）
+  - `packages/docs-tooling/src/shared-docs/README.md`（补充全 SDK 云侧提案与新 SDK Onboarding 清单）
+  - `scripts/docs-workflow/test-matrix.json`
+- **具体改动**：
+  1. 工作流结构与安全边界：
+     - `schedule`（每日或每周错峰）动态发现所有存在 `shared-docs/*/cloud-source.yaml` 的 SDK 组并扇出矩阵；支持 `workflow_dispatch` 指定单个 `group` 与 `draft_pr`；
+     - 每组独立 single-flight（分支形态 `shared-docs-cloud-pages/<group>-<short-sha>`）；
+     - LLM 步骤 `persist-credentials: false`、无写令牌；
+     - 仅在有有效变更且通过 `shared-docs build` 时，由末步 PAT 推送分支并开出 draft PR（同时更新 `cloud-source.lock.yaml`，随人工合并 PR 原子落盘）。
+  2. **新 SDK 接入清单（沉淀到 `shared-docs/README.md`）**：
+     - 接入层 1：只需按 [10 SDK Reference](../design/10-sdk-reference.md) 建立 `shared-docs/<sdk>/manual.yaml` 并登记到 `registry.ts`，**零额外改动**即自动进入每日多 SDK 矩阵与共享页云侧提案。
+     - 接入层 2（可选，有 `cloud_pages` 时）：新增 `shared-docs/<sdk>/cloud-source.yaml` 与 `cloud-source.lock.yaml`，声明源码仓库与 watcher globs 即可自动纳管。
+- **验证命令**：
+  - `pnpm test:for-change -- .github/workflows/shared-docs-cloud-pages-refresh.yml shared-docs/node/cloud-source.yaml`
+  - `pnpm test:workflow-policy && pnpm test:workflow-matrix`
+  - 手动 `workflow_dispatch` 对 `node` 跑一次演练并核验 artifact 与 draft PR。
+
+---
+
+## 4. 通用门禁与安全铁律（所有工作包必须遵守）
+
+1. **路径与测试矩阵闭环**：每张 PR 对所有改动路径运行 `pnpm test:for-change -- <changed-path>...`；若出现未映射路径，必须在同一 PR 补齐 `scripts/docs-workflow/test-matrix.json` 并通过 `pnpm test:workflow-matrix` 与 `pnpm test:workflow-policy`。
+2. **分支所有权**：所有工具、工作流、`shared-docs/<group>/` 配置与 `content/` 文件均在 `zdoc` `master` 经 PR 审核合入，严禁直接修改 `devOwnedPaths`；Fetch 与翻译仍保持既有流水线不变。
+3. **不抢占生产发布队列**：`shared-docs-manual-update.yml` 与 `shared-docs-cloud-pages-refresh.yml` 均只向候选分支写 PR，绝不接入 `concurrency.group: docs-production-dev`。
+4. **验证诚实报告**：每张 PR 交付时须列出精确命令与真实通过记录；本地未运行的 CI-only 校验须显式标明。
+
+---
+
+## 5. 待拍板的小决策（均带推荐默认值，不阻塞阶段 0 开工）
+
+| # | 决策点 | 推荐默认值 | 影响范围 |
+|---|---|---|---|
+| D1 | 阶段 1 是否在首轮就允许 Agent 直接修改候选 PR 中的已有 `content/*.md` 片段？ | 首轮默认 `stage_cloud_patches=false`（仅输出 PR body 提案 + artifact），连续 2 周人工审阅命中率稳定后再切 `true`。 | CA-WP3 |
+| D2 | 云侧能力真值（`zdoc-matrix`）在 GitHub Actions 中如何供给？ | 通过定期同步或只读构建产物提供的静态 JSON 快照（`--matrix-snapshot`），缺省时降级为仅用本仓 REST OpenAPI + 现有 `content/`，不在 CI 启动外部 MCP。 | CA-WP2 |
+| D3 | 层 2（`shared-docs-cloud-pages-refresh.yml`）的定时频率？ | 每周两次（或每日低峰），因为 SDK 源码云侧独有模块发版频率低于 `web-content` 文档提交，且零 diff 时零模型消耗。 | CA-WP6 |
+| D4 | 层 2 是否允许 Agent 提出“新建此前不存在的 `cloud_pages` 页面”？ | 首期默认 `allow_new_pages: false`（只追踪已在 `manual.yaml` 登记的 `cloud_pages` 漂移），防止误把内部工具类起草成公开文档；后续按需按 watcher 开启。 | CA-WP4 / CA-WP5 |

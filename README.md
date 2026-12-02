@@ -20,6 +20,7 @@ Milvus × Zilliz Cloud 文档同源设计仓库，维护方案、架构、实施
 | [Phase 1 实施计划](docs/implementation/phase-1.md) | Phase 1 做什么、按什么顺序、怎样算完成？含待确认事项的唯一清单（面向实施者与评审人） |
 | [Phase 1 实现指南](docs/implementation/README.md) | 共享文档 Phase 1 实现怎样切分工作包、验证与审阅？含任务卡（面向实现 Agent 与审阅人） |
 | [中文 Guides 工程实施计划](docs/implementation/zh-cn-guides.md) | 中文 Guides 翻译与发布流水线的工作包拆解、依赖顺序、去阻塞策略与首批任务卡（ZH-WP0a–ZH-WP6b） |
+| [全 SDK 云侧内容提案 Agent 实施计划](docs/implementation/sdk-cloud-content-agent.md) | 面向所有当前及未来 SDK Reference 共用的云侧内容提案 Agent 工程拆包（CA-WP0a–CA-WP6）与验收方案 |
 | [术语表](docs/glossary.md) | 本方案用到的术语分别指什么？ |
 
 ## 设计样例
