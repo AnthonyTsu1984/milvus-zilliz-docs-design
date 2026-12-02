@@ -4,7 +4,7 @@
 
 **参与方**：zdoc 生成（shared-docs）、zdoc 发布（Fetch）。
 
-**状态**：2026-11-02 会议及会后讨论已对齐，待实现：页内 `add / replace / remove`、zdoc 本地 Cloud 独有页面、整本手册 `current / next` 与提升。新增字段是拟实现的契约；外部接入仍需验证，见文末。
+**状态**：**2026-12-02 Rust 绿地试点英文端到端已落地 `zdoc` `master` 与 `dev`**（接线 PR [#1515](https://github.com/zilliztech/zdoc/pull/1515) 及上线连修 [#1593](https://github.com/zilliztech/zdoc/pull/1593)、[#1595](https://github.com/zilliztech/zdoc/pull/1595)、[#1599](https://github.com/zilliztech/zdoc/pull/1599)、[#1608](https://github.com/zilliztech/zdoc/pull/1608)、[#1610](https://github.com/zilliztech/zdoc/pull/1610) 均已合入 `master` 并同步至 `dev`；首个英文发布 `6a1325b01e` 与对账 `e935c653b1` 已落 `dev`，共 148 篇生成页 + 1 篇着陆页 `rust.md`）。Node.js SDK 手册已先行复用同一整本手册引擎上线。页内命名块变换（上游当前 0 命名块）递延 Phase 2；中文首轮翻译消费及若干上线后置项见下文“2026-12-02 绿地落地核对与设计修正”。
 
 ## 目标与范围
 
@@ -268,24 +268,47 @@ fi
 
 整本手册只有一个 lock，所以任何错误都让整本手册的这次更新失败：PR 校验不通过；Fetch 中保留 dev 上现有的版本，其他分组照常发布。
 
-## 接入前待验证
+## 2026-12-02 绿地落地核对与设计修正
 
-| 事项 | 我们的方案 |
-|---|---|
-| 新增来源类型 `shared`、手册级的 lock | 按本文方案实现，并验证现有 Fetch 合约兼容 |
-| workflow 中 REST 的例外 | 改为按“没有飞书来源”判断 |
-| 地址与标题 | `/reference/rust/rust/<模块>-<文件名>`，不加 `v2-`；后缀 `\| Rust` |
-| 不发布的模块与页面 | 先照 Go 排除 ResourceGroup（Rust 的副本管理 `describe_replicas`、`transfer_replica` 也在这个模块中）；CDC、Snapshots 逐页核对 |
-| Snapshots 的 `beta` | `ON REQUEST`，与其他 SDK 一致 |
-| `type`、`token` | 共享的 Guides 页面用 `type: origin`、`token: shared-<页面>`。Rust 建议 `type: origin`、`token: shared-rust-<模块>-<文件名>`，需要确认翻译与其他工具对 `token` 的用法 |
-| 记录文件与恢复 | 独立手册 schema，路径 `generated/en/manifests/shared-manuals/rust.json`；验证多页、多通道的认证，以及 checkpoint 和恢复均携带该记录 |
-| 着陆页 | Cloud 编写，master 维护 |
-| 上线 | 登记合并后的第一次 Fetch 写入 dev；按通道验收并按整本提升 |
-| dev 上的初始内容与同步顺序 | 我们准备文件；WP-R2 验证首次 Fetch 与同步的顺序，文档负责人确认，并确定是否需要中文侧边栏 |
-| 上游命名块 | 三种变换共用命名块；上游 skill 保留与校验标记，接入时验证不会被重生成覆盖 |
-| Cloud 内容完整性 | 首版专有方法、属性和对象需对照源码与能力清单核实；源码比对或 agent 生成更新 PR 的自动化后续再接，不进入本期 Fetch |
-| 两通道完整旅程 | 验证真实 `current != next`、相同 commit 的本地差异、独有页与整本提升，并核对翻译及搜索等派生产物 |
-| 生命周期 UI 与搜索 | WP-R2 接入 Rust 专用生命周期展示及 current 搜索输入；英文索引抓取、缓存和实际检索需外部验证 |
+Rust SDK Reference 绿地接入（`shared-docs/rust/`，锁种子 `milvus-io/web-content` 提交 `34d584f8f9`）已走完 `master` 接线 → `master→dev` sync → `fetch-docs.yml` 发布 → Reference 状态对账全链路。下列实证结果修正或闭环了 2026-11-02 草案中的待验证项：
+
+1. **首次上线顺序定案（取消“先 Fetch 再同步 / 手动 seed `dev`”）**：
+   - 实际标准序列为：`master PR`（#1515）→ `sync-master-tooling-to-dev.yml` 落 `dev` → `fetch-docs.yml`（`publish=false, run_translations=false` 工件预演）→ `fetch-docs.yml`（`publish=true, run_translations=false` 正式发布与对账）。
+   - 配套补丁解除绿地鸡生蛋死锁：#1593 让全量英文/中文 Reference 侧边栏推导跳过尚未发布的新手册；#1608 在 `candidateWorkspace` 模式下放行绿地新建未跟踪的 `generated/en/sidebars/<manual>.sidebar.js`；#1610 修正 `gitCommitSnapshot` 改按目标历史 commit 树而非当前磁盘判定 unseeded sidebar。
+2. **页面 ID、嵌套目录与链接规则扩展**：
+   - 页面 ID 校验（7 处正则）扩展支持 `snake_case` 下划线（适配 Rust 方法名）。
+   - 多层嵌套目录（如 `Collections/Function/BoostRerank.md`）按 #1599 改用**立即父目录**生成 `pageId`（`Function-BoostRerank`），物理发布目录保留顶层一级模块（`Collections/Function-BoostRerank.md`，路由 `/reference/rust/rust/Function-BoostRerank`），与单层目录惯例对齐；是否恢复多级侧栏子分组待产品单独拍板。
+   - `deriveHeadingMetadata` 剥离写入 `frontmatter.description` 的原始相对链接（保留可读文本），避免嵌套页首段 `../../Vector/X.md` 逃逸链接重写器触发 `link.traversal`。
+   - 新增 `LINK_INTRA_DOC` 规则，处理 rustdoc `::` autolink 剥链保括号文本；`product-names.yaml` 将 `localhost` 收窄为 `localhost:19530`，豁免示例中的非 Milvus 端口（如 TEI）。
+3. **范围、排除与徽章终局（182 → 148 发布页 + 1 着陆页）**：
+   - 上游 `v3.0.x` 共 182 页，配置 23 条 `exclude`（34 页）：`ResourceGroup/`（8）、`CDC/`（4）、`About.md`（1）、Authentication RLS/row-policy 族（10）、Management 内部/segment/running-requests/optimize/compaction-tasks（10）、`Vector/OrderByField.md`（1）。实发 **148 页** + `masterAuthoritativePaths` 着陆页 `rust.md`。
+   - 两项推翻早期草稿假设的 live 证据修正：① `FileResources`（3 页）**发布**（#1450 3.0 wire 实测 + REST v2 已发布）；② `Snapshots`（11 页）**不打 `ON REQUEST` 徽章**（对齐 node 现网 `beta: false`）。
+   - `milvus_values` 实际映射 5 篇发布页（`Client/ConnectConfig`、`MilvusClientV2`、`RetryConfig`、`TelemetryConfig`、`DataImport/BulkImport`；`About.md` 与 `CDC/` 已排除）。
+   - 上游 0 命名块，首版无页内 `transforms`，`load_collection` / `load_partitions` 副本参数照发，页内定制递延 Phase 2。
+4. **双通道单树页基础设施核实**：
+   - 整本手册单树页（`channel: next` / `retire-in-next`）的 front matter、英文/中文侧边栏 `customProps.channel`（`manual-sidebar.ts` 与 `sidebarDerivation.ts`）、`release-channel-routes` 插件、Nginx `40-zdoc-env.sh` 与 `docs-ui` 门控均已全链路就位；`OrderByField`（rust）/ `OrderByFields`（node）维持排除等待 3.0.x wire 重测裁决。
+5. **待续收尾与遗留债**：
+   - 中文首轮 149 篇翻译消费：发现 `bootstrap-state.js` 与 `build-manual-translation-handoff.js` 对首次 pending 组的锚点存在一拍错位（短期走显式 `mode=full` 引导写入 `bootstrapCompletedGroups`，根治另行立项）；
+   - 飞书源侧站内入口补齐（W2）与生产发版后 sitemap 刷新。
+
+## 接入前待验证（2026-12-02 核销状态）
+
+| 事项 | 我们的方案 | 2026-12-02 状态 |
+|---|---|---|
+| 新增来源类型 `shared`、手册级的 lock | 按本文方案实现，并验证现有 Fetch 合约兼容 | **已落地并验证**（node + rust 双手册） |
+| workflow 中 REST 的例外 | 改为按“没有飞书来源”判断 | **已落地** |
+| 地址与标题 | `/reference/rust/rust/<模块>-<文件名>`（嵌套页取立即父模块），不加 `v2-`；后缀 `\| Rust` | **已落地**（#1515 + #1599） |
+| 不发布的模块与页面 | 排除 ResourceGroup、CDC、About、RLS/row-policy、Management 内部页与 `OrderByField`；`FileResources` 与 `Snapshots` 发布 | **已裁决并落地**（182 − 34 = 148 页） |
+| Snapshots 的 `beta` | 早期拟写 `ON REQUEST`，**实证修正为 `false`（不打徽章）**以对齐 node 现网 | **已修正并落地** |
+| `type`、`token` | 实际输出 `type: origin`、`token: shared-<pageId>` | **已落地并验证** |
+| 记录文件与恢复 | 独立手册 schema，路径 `generated/en/manifests/shared-manuals/rust.json` | **已落地并验证**（含 checkpoint 与 `repair-fetch-dev`） |
+| 着陆页 | Cloud 编写，master 维护（`content/en/reference/api/rust/rust/rust.md`） | **已落地**（#1515） |
+| 上线 | 登记合并 → sync 落 dev → Fetch 写入 dev；`run_translations=false` | **已落 `dev`**（`6a1325b01e` / `e935c653b1`） |
+| dev 上的初始内容与同步顺序 | 无需手动 seed `dev`；#1593/#1608/#1610 打通 `master → sync → fetch` 自动序；中文侧边栏占位 `[]` | **已闭环** |
+| 上游命名块 | 三种变换共用命名块；上游 skill 保留与校验标记 | **递延 Phase 2**（上游当前 0 命名块） |
+| Cloud 内容完整性 | 首版按能力清单核实；源码比对自动化后续再接 | **首版已完成；自动化待续** |
+| 两通道完整旅程 | 引擎与站点通道门控均已落地（node `current != next` 在跑）；整本提升与译文/搜索验收持续跟踪 | **部分已验证，持续收口** |
+| 生命周期 UI 与搜索 | Rust 专用生命周期展示与线上检索效果验证 | **待生产发版后复核** |
 
 ## 工作包
 

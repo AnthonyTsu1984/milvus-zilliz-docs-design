@@ -4,6 +4,8 @@
 
 固定输入：web-content [`5cf99ab`](https://github.com/milvus-io/web-content/commit/5cf99ab)（2026-10-29），zdoc master [`6cf9e3020`](https://github.com/zilliztech/zdoc/commit/6cf9e3020)、dev（2026-10-29）。只读取，未修改任何仓库。
 
+> **2026-12-02 落地漂移注记**：本文保留 2026-10-29 原始调研快照不改写；实际绿地落地（`zdoc` PR [#1515](https://github.com/zilliztech/zdoc/pull/1515) 及连修 #1593/#1595/#1599/#1608/#1610，锁种子 `milvus-io/web-content` 提交 `34d584f8f9`）相对本快照的上游规模变化与裁决修正见文末[“2026-12-02 漂移与落地核对”](#2026-12-02-漂移与落地核对)。
+
 ## 已定的前提
 
 来自 2026-10-26 与文档负责人的会议（会前稿与纪要在飞书中）：
@@ -196,3 +198,16 @@ management calls with authorization disabled; ...
 | 着陆页 | 由 Cloud 编写，放在 master，登记在 `masterAuthoritativePaths` |
 | 上线 | 手册登记合并后的第一次 Fetch 就写入 dev，发版前在 UAT 检查 |
 | dev 上的初始内容 | 由我们准备 `shared-docs build` 的输出，请文档负责人放到 dev |
+
+## 2026-12-02 漂移与落地核对
+
+相对 2026-10-29 固定输入（`web-content` 提交 `5cf99ab`），Rust 绿地接入实际锁定基线（`web-content` 提交 `34d584f8f9`，2026-11-27 拍板、2026-12-02 落 `dev`）存在以下漂移与实证修正：
+
+| 维度 | 2026-10-29 快照 | 2026-12-02 落地实况 | 说明 |
+|---|---|---|---|
+| 上游 `v3.0.x` 总页数 | 164 页 | **182 页**（+18） | 新增 `Collections/Function/` 6 篇嵌套页（`Function` + 5 篇 Rerank）、aggregation/iterator 类型、DataImport 增补等；`v2.6.x` 同步增至 148 页 |
+| 目录深度 | 均为一级模块目录 | 出现二级嵌套目录 `Collections/Function/*.md`（6 页） | 引擎 #1599 改为按立即父目录生成 `pageId`（`Function-BoostRerank`），发布目录仍保留一级分类 `Collections/`（路由 `/reference/rust/rust/Function-BoostRerank`）；`deriveHeadingMetadata` 同步剥离 frontmatter `description` 内的原始相对链接 |
+| 连接值涉及页数 | 5 页 | **7 页**（实映射 **5 页**） | 上游新增 `Client/RetryConfig.md`、`Client/TelemetryConfig.md`；排除 `About.md` 与 `CDC/update_replicate_configuration.md` 后，发布集实际替换 5 篇 |
+| 排除与发布账目 | 拟排除 `ResourceGroup/`，其余待核 | **23 条排除规则（34 页）→ 实发 148 页 + 1 着陆页** | 排除：`ResourceGroup/`（8）、`CDC/`（4）、`About.md`（1）、RLS/row-policy 族（10）、Management 内部/segment/running-requests/optimize/compaction-tasks（10）、`Vector/OrderByField.md`（1） |
+| 三项拍板修正 | 10-28 口传 `FileResources` 不可用；`Snapshots` 拟打 `ON REQUEST`；拟手动 seed `dev` | ① **`FileResources`（3 页）发布**（#1450 3.0 wire + REST v2 实证可用）；② **`Snapshots`（11 页）不打徽章**（对齐 node 现网 `beta: false`）；③ **无需手动 seed `dev`**（#1593/#1608/#1610 打通 `master → sync → fetch` 全自动序） | 对应架构决策同步更新至 [设计文档 10](../docs/design/10-sdk-reference.md#2026-12-02-绿地落地核对与设计修正) |
+| 产品名与链接新形态 | 未发现 rustdoc autolink / 非 Milvus 端口 | 引擎补齐 `snake_case` pageId、rustdoc `::` autolink `LINK_INTRA_DOC` 剥链规则、`localhost` 收窄为 `localhost:19530` | `DataImport/BulkImport.md` 上游已自带 Zilliz Cloud 说明，首版无需 `cloud_pages` 或命名块变换（递延 Phase 2） |
