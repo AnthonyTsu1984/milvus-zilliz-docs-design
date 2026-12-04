@@ -114,7 +114,7 @@ packages/docs-tooling/src/reference/
 ```
 $RUNNER_TEMP/<product>-agent/<run-id>/
   in/     # 只读白名单：被触碰的 fragment 组文件、对应 diff slice、骨架 slice、证据摘录、既有 zh/ja 译文种子
-  out/    # 唯一可写：fragments/<Group>.json（候选）＋ notes.json（未决项）
+  out/    # 唯一可写：patch.json（节点级 prose patch；未决项在 patch.notes 内，单一校验通道）
 ```
 
 - agent 以 `cwd=out/`、`sandboxMode=workspace-write` 启动，写入物理上只能落在 `out/`；preflight 断言「写 `in/` 必须失败」。这与翻译 CI 的 `danger-full-access` **有意不同**：云侧三线的 runner 是临时环境，但我们不需要全盘写权限，用更严模式（用户裁决 2026-12-04）。
