@@ -51,9 +51,15 @@
      │
      ▼
   CA-WP7 (PR 回复驱动裁决：部分/全部同意提案 → 确定性落盘 + 构建证明 + channel 登记)
+
+横切 · 模型写作沙箱（CA-WP8，同时改造 CA-WP2 与 CA-WP5 的写作方式）
+  CA-WP2 ─┐
+  CA-WP5 ─┴──► CA-WP8 (写作走沙盒目录 + 有界修复回路 + 上下文按文件装载)
 ```
 
 CA-WP7 是**交互层**，不改动任何提案阶段的规则；它只在人已经明确拍板之后，把决定确定性地转写成分支上的提交。因此在 CA-WP5 的提案命中率经人工观察稳定、且 CA-WP6 已用真实组跑出提案之后才立项开工。
+
+CA-WP8 是**横切改造**，可独立于 WP6/WP7 进行，但必须在 WP2/WP5 合并之后（它重写这两者的写作路径，同时做会互相踩）。
 
 | 编号 | 名称 | 依赖 | 交付形态 | 预估粒度 |
 |---|---|---|---|---|
@@ -67,6 +73,7 @@ CA-WP7 是**交互层**，不改动任何提案阶段的规则；它只在人已
 | **CA-WP5** | `cloud_pages` 起草 Agent 与 `shared-docs build` 校验闸 | CA-WP1, CA-WP4 | `zdoc` PR（脚本 + 校验 + 合成多 SDK 测试） | 中（2 天） |
 | **CA-WP6** | `shared-docs-cloud-pages-refresh.yml` 工作流与 Node 试点 | CA-WP5 | `zdoc` PR（工作流 + `shared-docs/node/cloud-source.yaml` + 文档） | 中（1–2 天） |
 | **CA-WP7** | PR 回复驱动的提案裁决（部分/全部同意 → 确定性落盘 + channel 登记） | CA-WP3, CA-WP5, CA-WP6 | `zdoc` PR（工作流 + 裁决执行器 + 契约测试） | 中（2 天） |
+| **CA-WP8** | 模型写作沙箱：写作走指定目录 + 有界修复回路 + 上下文按文件装载 | CA-WP2, CA-WP5 | `zdoc` PR（共享 helper + 两条 lane 改造 + 单测） | 中（2 天） |
 
 ---
 
@@ -208,6 +215,7 @@ CA-WP7 是**交互层**，不改动任何提案阶段的规则；它只在人已
   3. 写入临时工作副本后，调用真实的 `pnpm docs-tooling shared-docs build --shared-docs ...` 执行全量硬校验（H1 检查、双向链接与锚点检查、`checkProductNames`、MDX 编译、整页通道无嵌套 `<NextChannel>`）。
   4. 单页校验失败时隔离丢弃该页文件写入，保留其诊断信息在 `cloud-pages-proposals.json` 与 PR body 中；其余校验通过的页面可进入候选分支。
   5. 单测使用两套不同语言的合成 SDK 仓库 fixture（例如 TypeScript + Rust/Python）验证零语言耦合。
+  6. **写作形态的过渡说明**：本工作包先以"模型整段回传 `proposed_content`"落地，因为契约、构建闸与 D4 都能在这个形态下验证。**该形态由 CA-WP8 取代**——正文改为在沙盒目录里写成 `draft.md` 并走有界修复回路，超预算时拆单元而不是截断（D8）。因此本包的 `max-prompt-bytes` 截断路径应视为**过渡实现**，不要在其上继续加功能。
 - **验证命令**：
   - `pnpm test:for-change -- scripts/docs-workflow/shared-docs-cloud-pages-propose.js`
 
@@ -322,6 +330,41 @@ reads comments only.
   - `pnpm test:workflow-policy && pnpm test:workflow-matrix`
   - 实弹：在真实候选 PR 下用 allowlist 账号回复一条 accept（既有页 + 新页各一条）、一条 reject，核验提交内容、构建证明、`channel` 登记与确认评论；再重复投递同一条命令验证 no-op。
 
+#### CA-WP8：模型写作沙箱（横切改造 WP2 与 WP5）
+
+**动机**：当前 WP2/WP5 把正文作为 JSON 的 `proposed_content` 字段整段回传，于是正文必须挤进一次响应的预算里，超出就靠 `maxPromptBytes` 截断——被截掉的页面直接丢失，模型也没有修正的机会。翻译 lane 已经跑通了另一条路：**给模型一个目录，只放它需要的材料，让它把成品写成文件交回来**。
+
+- **参照实现**：`scripts/translation/agenticProvider.js`
+  - `createAgentWorkspace({scratchRoot, sourceContent, seededDraft, styleContent})`（:329）——每个单元一个 `mkdtemp` 目录，只写入声明的素材；
+  - `startThread({workingDirectory: workspace.dir, sandboxMode, approvalPolicy: 'never', skipGitRepoCheck: true})`（:752）；
+  - 回合结束后只读回 `draft.md`，其余一概不采（:560 起）；
+  - 校验由**外部**命令跑在工作区路径上（`validate-translation-file.js --source … --draft …`），模型不能自评。
+
+- **契约（两条 lane 共用）**：
+  1. **目录**：`<scratchRoot>/agentic-file-*`，`scratchRoot` 可配（翻译 lane 用 `--agent-scratch-root`），默认 `mkdtemp`；每个写作单元一个目录，互不可见。
+  2. **只进必要的素材**（均为只读副本）：`current.md`（现有正文）、`diff.patch`（该页命中的源码 diff）、`index.md`（可链接页面清单）、`openapi.md`（命中的 REST 片段摘要）、`rules.md`（product-names 规则）。**不放入**整仓、不放入其它页、不放入凭据。
+  3. **只在目录内写**：唯一期望的产物是 `draft.md`。
+  4. **只采成品**：只回读 `draft.md`；凡不在采集清单内的文件一律丢弃。
+  5. **验证仍然在目录之外**：采到的 `draft.md` 交给 CA-WP5 的沙盒构建闸 / CA-WP3 的暂存闸，模型不参与判定。
+  6. **有界修复回路**：构建或校验失败时，把**结构化诊断**回填进提示词，让模型就地改 `draft.md`，轮次有上限（翻译 lane 用 `--max-repair-turns 4`，默认建议 3–4）；耗尽即如实隔离该单元，不静默放行。
+  7. **上下文规模**：提示词只携带**文件清单 + 字节数 + 用途**，不携带语料正文；单个单元超出预算时**拆分单元**（按页/按段落），**不再靠截断**——这是与当前实现的实质差别。
+
+- ⚠️ **强制力的边界（必须写进实现注释，避免误以为有写屏障）**：翻译 lane 的生产配置是 `danger-full-access`，不是 `workspace-write`——GitHub 托管 runner 拒绝 `workspace-write` 所需的 bubblewrap 命名空间。所以这套机制提供的是**上下文隔离**，不是**文件写入屏障**；一个行为不端的 agent 仍能触达提示词里出现的绝对路径。由此三条硬约束：
+     - 提示词里**不得出现**仓库绝对路径、凭据、内部 URL；
+     - 工作区内不得放软链或指向仓库的引用；
+     - 采集回来的内容一律视为不可信，安全性由**下游闸**（构建、链接、product-names、`validateCloudProposalItem`）保证，不由沙盒保证。
+
+- **改动文件**：
+  - `scripts/lib/agent-workspace.js`（新增：目录构造 + 采集，从翻译 lane 抽出并加单测；翻译 lane 的 `createAgentWorkspace` 改为薄包装）
+  - `scripts/docs-workflow/shared-docs-manual-cloud-propose.js`（WP2：改为写 `draft.md`，采集后走原校验）
+  - `scripts/docs-workflow/shared-docs-cloud-pages-propose.js`（WP5：同上，并把修复回路接到构建闸诊断）
+  - 两条 lane 的测试、`scripts/docs-workflow/test-matrix.json`
+
+- **验证命令**：
+  - `pnpm test:for-change -- scripts/lib/agent-workspace.js scripts/docs-workflow/shared-docs-manual-cloud-propose.js scripts/docs-workflow/shared-docs-cloud-pages-propose.js`
+  - `pnpm test:translation`（翻译 lane 改用共享 helper 后必须仍然全绿）
+  - 单测须覆盖：素材只出现声明项、目录外无写入期望、采集只取 `draft.md`、超预算走拆单元而非截断、修复回路耗尽后隔离、诊断里不含绝对路径。
+
 ---
 
 ## 4. 通用门禁与安全铁律（所有工作包必须遵守）
@@ -330,6 +373,7 @@ reads comments only.
 2. **分支所有权**：所有工具、工作流、`shared-docs/<group>/` 配置与 `content/` 文件均在 `zdoc` `master` 经 PR 审核合入，严禁直接修改 `devOwnedPaths`；Fetch 与翻译仍保持既有流水线不变。
 3. **不抢占生产发布队列**：`shared-docs-manual-update.yml` 与 `shared-docs-cloud-pages-refresh.yml` 均只向候选分支写 PR，绝不接入 `concurrency.group: docs-production-dev`。
 4. **验证诚实报告**：每张 PR 交付时须列出精确命令与真实通过记录；本地未运行的 CI-only 校验须显式标明。
+5. **模型写作一律走沙盒目录（D8）**：任何让模型产出正文的步骤，都必须把素材写成只读文件放进单元目录、由模型写 `draft.md`、只采集该文件，并且在**目录之外**做校验。提示词里不得出现仓库绝对路径或凭据——沙盒提供的是上下文隔离，不是写屏障，安全性由下游闸兜底。
 
 ---
 
@@ -344,3 +388,4 @@ reads comments only.
 | D5 | 人的裁决从哪里进入流水线？ | PR **评论**里的结构化回复块（`issue_comment` 驱动），不解析 PR body、不解析自由文本。身份走仓库变量 allowlist，变量未配置时执行器整体关闭；bot 身份一律拒收。每条回复绑定 `proposals_sha256`，提案变了旧回复整体失效。 | CA-WP7 |
 | D6 | 新登记的云页落在哪个发布通道？ | 一律 `channel: next`（缺省 `both` 会让新页立刻出现在 current 通道，等于宣称它此前已存在）。通道翻转不新增机制：现有 promote 命令已把 `channel: next` 的云页翻成双通道可见并记 `cloudPagesPromoted`。人可在回复里显式覆盖为 `current` 或 `retire-in-next`。 | CA-WP5 / CA-WP7 |
 | D7 | 云页正文提案用哪种 `kind`？ | 新增 `update_cloud_page`（"替换整页正文"，创建与编辑共用，`new_page` 区分），`update_transform_fragment` 保留给共享页 lane 里真正注入 transform 片段的场景。先前因为只有后者能携带正文而复用，导致新页提案的 `kind` 字面撒谎。 | CA-WP1 / CA-WP5 |
+| D8 | 模型写作的形态：整段回传 JSON，还是写文件？ | **写文件**：每个写作单元一个沙盒目录，只放声明的只读素材，模型只写 `draft.md`，只采集 `draft.md`，验证在工作区之外跑，失败进有界修复回路；超预算**拆单元**而不是截断。参照 `scripts/translation/agenticProvider.js` 的既有实现。注意其真实强制力是**上下文隔离而非写屏障**（生产用 `danger-full-access`），安全性靠下游闸兜底。 | CA-WP2 / CA-WP5 / CA-WP8 |
