@@ -4,7 +4,7 @@
 
 **参与方**：zdoc 工具链（`packages/docs-tooling/src/reference/`、`packages/docs-tooling/src/manuals/registry.ts`、`scripts/docs-workflow/`）、GitHub Actions（新增 `{cli,terraform,cloud-sdk}-upstream-{drift-watchdog,refresh}.yml`）、zdoc 维护者（fragments 与生成器评审）、文档工程师（叙述与三语译文评审）。
 
-**状态**：2026-12-04 定稿初稿，同日评审拍板：第 9.1 节 D1–D11 全部按推荐采纳（含仓库形态裁决=不建独立仓、不用 submodule）；新增第三实例 cloud-sdk（依据 2026-12-04 探测，原文见 [research/evidence/cloud-sdk-reference/](../../research/evidence/cloud-sdk-reference/)）；第 9.2 节 CD1–CD4 为其新增待拍板点。**未实施**。文中行号引用以调研日（2026-12-01 / 2026-12-04）的 zdoc 与上游为准，实施前须按当时 master 重验。
+**状态**：2026-12-04 定稿初稿，同日评审拍板：第 9.1 节 D1–D11 全部按推荐采纳（含仓库形态裁决=不建独立仓、不用 submodule）；新增第三实例 cloud-sdk（依据 2026-12-04 探测，原文见 [research/evidence/cloud-sdk-reference/](../../research/evidence/cloud-sdk-reference/)），其 CD1–CD4 亦于同日拍板（见 9.2，其中 CD3 由用户补充裁决：extras 门控面系其它工具的包装入口，文档外链对应工具官方文档而非自行撰写）。**全案已无开放决策点，未实施**。文中行号引用以调研日（2026-12-01 / 2026-12-04）的 zdoc 与上游为准，实施前须按当时 master 重验。
 
 ---
 
@@ -168,25 +168,26 @@ packages/docs-tooling/src/reference/cloud-sdk/        # master，同构布局
 ### 5.1 包名与发布形态（2026-12-04 实测）
 
 - 私有 monorepo `zilliztech/zilliz-cloud` 的 `vdc/zilliz-cloud-sdk/`（目录名未改）；包名 **`zilliz-sdk`** / import **`zilliz_sdk`**（2026-12-03 由 `zilliz-cloud`/`zilliz_cloud` 改名）；PyPI **0.1.0**（2026-12-03T10:23:51Z 上传，Alpha，依赖仅 `requests>=2.31.0`，重依赖全走 extras 懒加载）。
-- **独立发版**：手动 `workflow_dispatch`（`release=true` 且仅 master，fail-closed 校验），**无 git tag**。节奏极高频：12-01 以来 41 个 commit。CLI 依赖 `zilliz-sdk>=0.1.0`。
+- **独立发版**：手动 `workflow_dispatch`（`release=true` 且仅 master，fail-closed 校验），发布不带 git tag（CD1 已裁决推动上游补打；截至本更新落稿暂未见 sdk tag 落地）。节奏极高频：12-01 以来 41 个 commit。CLI 依赖 `zilliz-sdk>=0.1.0`。
 - 边界：`zilliz-sdk`（Zilliz Cloud 控制面 + 数据面 SDK，`ZillizCloudClient`）≠ `pymilvus`（Milvus SDK，`MilvusClient`）；唯一交点是 `zilliz-sdk[milvus]` extra 封装 `pymilvus.MilvusClient`。设计 10 / 12 中的「Python SDK」均指 pymilvus/web-content 生态，与本实例无关。
 
 ### 5.2 真值面与真值一致性原则
 
 - 组织形态：单一大 client + 约 25 个子 client（Global 面 22 组 141 操作、Region 面 5 组 73 操作、数据面 volumes / models / milvus.rest / spark / ray）；全包 74 类 / 524 公有方法，生成面 241 个。
-- **真值一致性原则（Global 面）**：SDK Global 操作 = monorepo `vdc/global/cloud-control-api/openapi.yaml` 的生成产物，而该 spec 与 zdoc 云侧 REST fragments 同源——同一操作在 SDK 页与 REST 参考页都出现时，**以 REST fragments 为准**。落地：SDK fragment 机械携带 `rest_anchor`（对应 REST fragment + method/path），页面间交叉链接；参数级 `rest_query` 映射与 REST fragment 参数表互校（可进 parity 契约）。Region 面（notebooks / pipelines 等 73 操作）在 zdoc REST 参考中零覆盖，属绿地（CD2 待拍板）；数据面为手写代码，代码即真值。
+- **真值一致性原则（Global 面）**：SDK Global 操作 = monorepo `vdc/global/cloud-control-api/openapi.yaml` 的生成产物，而该 spec 与 zdoc 云侧 REST fragments 同源——同一操作在 SDK 页与 REST 参考页都出现时，**以 REST fragments 为准**。落地：SDK fragment 机械携带 `rest_anchor`（对应 REST fragment + method/path），页面间交叉链接；参数级 `rest_query` 映射与 REST fragment 参数表互校（可进 parity 契约）。Region 面（notebooks / pipelines 等 73 操作）在 zdoc REST 参考中零覆盖，属绿地（CD2 已拍板：**SDK 页即其真值**，fragment 锚 monorepo region spec，REST 参考面不反向扩）；数据面为手写代码，代码即真值。
 
 ### 5.3 提取器与 fragment 契约
 
 - 提取路径：**反射 + AST 混合**（上游 `generate_docs.py` 同款，实测可行：干净 venv 仅装 `requests`，`import zilliz_sdk` 0.30 秒无副作用；纯反射枚举 241 个生成面方法）。反射拿签名 / docstring / 默认值真值；AST 拿 `_call("global", "GET", "/v2/clusters", ...)` 常量实参（HTTP method + path）与 `@with_pagination` 的 PaginationSpec 字面量。不推荐 mypy stubgen（丢 docstring / 锚点 / 装饰器元数据，且包无 py.typed）。
 - skeleton JSON：`source`（repo/path/commit/package/version）→ `client`（class / constructor）→ `services[]`（key / plane / client_class / module / generated / rest_anchor）→ `methods[]`（name / signature / http / params / pagination / iter_variant / returns / docstring）。
 - fragment schema 在 CLI 基础上的新字段：`plane`（global / region / data）、`client_class`、`http{method, path}`、`pagination`、`iter_variant`、`returns`、extras 门控（`[milvus]` / `[spark]` / `[ray]`）。
+- **extras 门控面的收录口径（CD3 已拍板 + 用户补充裁决）**：首版按默认安装面（`pip install zilliz-sdk`）收录 Global + Region + 数据面基础方法；extras 门控入口（`client.milvus` / spark / ray）本质是**其它工具的包装入口**——对应页面只写简短接入说明（安装哪个 extra、指向哪个子 client），具体能力**外链被包装工具的官方文档**（pymilvus / Apache Spark / Ray），不自行撰写包装内容、不独立成页（避免对 pymilvus 等上游做二次验证）。注意 `milvus.rest` 子 client 走 REST 数据面端点、不在 extras 门控内，按真值一致性原则锚 REST fragments。
 - **页面组织：按服务 client 分页，约 45–50 页**（Global 22 + Region 5 + 数据面约 14 + 横切约 5）；方法做页内锚点，不按方法分页（500+ 页不可维护）。
-- 叙述种子：pinned `docs/api-reference.md`（英文，上游确定性生成）+ `docs/website-sdk-draft.md` + `examples/` notebook；Global 面 zh 术语可直接复用 REST fragment 既有 `x-i18n`。与上游 api-reference.md 的关系：zdoc 生成器**独立**，以其为叙述种子 + parity 互校，不做 fork（CD4）。
+- 叙述种子：pinned `docs/api-reference.md`（英文，上游确定性生成）+ `docs/website-sdk-draft.md` + `examples/` notebook；Global 面 zh 术语可直接复用 REST fragment 既有 `x-i18n`。与上游 api-reference.md 的关系：zdoc 生成器**独立**，以其为叙述种子 + parity 互校，不做 fork（CD4 已拍板）。
 
 ### 5.4 pin、协同与落站
 
-- pin 锚：「PyPI 版本优先、commit 兜底」——SDK 文档面以已发布 `zilliz-sdk==X.Y.Z` 对应 commit 为锚（与 D2 同逻辑：不提前暴露未发版面）。发布无 tag，release→commit 映射待解（CD1）。
+- pin 锚：「release 版本优先、commit 兜底」——SDK 文档面以已发布 `zilliz-sdk==X.Y.Z` 对应 commit 为锚（与 D2 同逻辑：不提前暴露未发版面）。release→commit 映射（CD1 已拍板）：**上游已推进为 SDK release 打 git tag**，tag 落地后以 tag 为一等锚；落地前过渡用 workflow run API 反查 release run 的 commit SHA，skeleton 标注「推断锚」。
 - harness 共用：CLI 的 sparse-checkout / pin / venv harness 直接扩一个 `sdk-upstream` 提取器目标；P1 先影子运行（只读 skeleton diff，零页面切换），立即获得漂移数据。
 - 落站：新 manual `id: 'cloud-sdk'`（`referenceKind: 'cloud-sdk'`），路径 `content/{en,zh-CN}/reference/cloud-sdk/`；导航进 dropdown（同 D6 逻辑，standalone 槽位仍被 CLI 占用）；zh 直出共用 `specGenerated` 例外；ja 暂缓（同 D8）。
 - zdoc-matrix 现无 cloud-sdk 源（实测），需新增（建议 `cloud_sdk_python`），可做 fragment ⊇ matrix 交叉软校验（同 terraform）。
@@ -195,7 +196,7 @@ packages/docs-tooling/src/reference/cloud-sdk/        # master，同构布局
 
 | 分期 | zilliz-cli | Terraform | cloud-sdk |
 |---|---|---|---|
-| **P0 源真相 + 骨架 + 影子验证** | 契约 schema / 生成器 / derivation + dev 三语 bootstrap + 临时目录 diff 审计（133 slug 零变化、无断链） | lock（pin v0.6.46）+ 42 fragment 骨架 + tfGen + registry 接线 + parity 契约 | **已完成**（本篇增补即 P0）；CD1–CD4 拍板后启动 |
+| **P0 源真相 + 骨架 + 影子验证** | 契约 schema / 生成器 / derivation + dev 三语 bootstrap + 临时目录 diff 审计（133 slug 零变化、无断链） | lock（pin v0.6.46）+ 42 fragment 骨架 + tfGen + registry 接线 + parity 契约 | **已完成**（本篇增补即 P0）；CD1–CD4 已拍板（9.2），P1 可启动 |
 | **P1 提取器 + pin + watchdog（只读）** | Click 提取器 + 只读 watchdog + cliv14 vs v2.0.x 差距清单 | schema 提取步骤 + 只读 release watchdog | **搭 CLI 便车**：harness 扩 `sdk-upstream` 目标，影子 skeleton diff（零页面切换） |
 | **P2 生产切换** | registry 切源 + candidateDerivedPaths + lane 下线 + 翻译豁免 | refresh workflow + sync 重生成接线（复用 CLI 落地件） | 半独立：fragment 契约 + 生成器 + registry 接线独立做（Global 面接 REST 交叉锚；Region 面绿地无存量迁移） |
 | **P3 自动刷新 + 内容补齐** | refresh PR + v2.0 新命令分批补齐 + IA 改版（配 301） | UAT3 冒烟 + L1 / L2 阶梯进评审清单 + matrix 交叉校验 | refresh PR + Region / 数据面叙述补齐 + matrix 新源投喂 |
@@ -240,14 +241,14 @@ CLI 先行的理由：①紧迫性——现网已在发布 v1.4 过期命令面�
 | D10 | tf | 版本策略 | **stable**（rc 只在 watchdog 报告） |
 | D11 | 全局 | 仓库形态：独立仓 + submodule vs in-repo | **in-repo（zdoc master）**，见 2.3 |
 
-### 9.2 待拍板（cloud-sdk 引入带来的新增点）
+### 9.2 已拍板（cloud-sdk 新增点，2026-12-04）
 
-| # | 决策 | 推荐 |
+| # | 决策 | 决定 |
 |---|---|---|
-| CD1 | SDK 发布无 git tag，release→commit 映射怎么取 | workflow run API 反查起步；同时推动上游为 SDK release 打 tag（一次性沟通成本，长期消除映射不确定） |
-| CD2 | Region 面（73 操作，zdoc REST 零覆盖）：同步扩 zdoc REST fragments（把 region spec 纳入 REST 参考面）还是只做 SDK 页内真值 | 先只做 SDK 页内真值（SDK fragment 自带 monorepo region spec 锚），REST Region 面等需求出现再立项——避免为 SDK 文档线反向扩 REST 契约面 |
-| CD3 | 数据面 extras 门控（`[milvus]` / `[spark]` / `[ray]`）是否全量进参考 | 按默认安装面（`pip install zilliz-sdk`）先收 Global + Region + 数据面基础方法；extras 门控面在页内打标，暂不独立成页 |
-| CD4 | 与上游 `docs/api-reference.md` 的关系：fork 还是引用 | zdoc 生成器独立；以其为叙述种子 + parity 互校对象，不做 fork |
+| CD1 | SDK 发布无 git tag，release→commit 映射怎么取 | **推动上游为 release 打 tag（已推进，落地前过渡用 workflow run API 反查）**；tag 落地后以 tag 为一等锚 |
+| CD2 | Region 面（73 操作，zdoc REST 零覆盖）真值归属 | **SDK 页即真值**（fragment 锚 monorepo region spec），REST 参考面不反向扩；将来出现 Region REST 文档需求再立项 |
+| CD3 | 数据面 extras 门控（`[milvus]` / `[spark]` / `[ray]`）收录边界 | **按默认安装面收录；extras 门控入口系其它工具的包装入口（用户补充裁决），文档外链被包装工具官方文档（pymilvus / Apache Spark / Ray），不自行撰写包装内容、不独立成页** |
+| CD4 | 与上游 `docs/api-reference.md` 的关系 | **生成器独立**；以其为叙述种子 + parity 互校对象，不做 fork |
 
 ## 10. 风险与缓解
 
@@ -258,7 +259,7 @@ CLI 先行的理由：①紧迫性——现网已在发布 v1.4 过期命令面�
 | 三语直出使 `build:en`（含 ja provenance）与 `build:zh-CN` 强耦合 | `x-i18n` 完整性在 master 合入前 fail-closed；sync 候选统一重生成三语并跑双站 build |
 | UAT3 与 provider client 兼容性未证 | P3 冒烟（L0 data source 探针）先行裁决；不兼容则 L1 / L2 降级为 schema 取证 |
 | 上游高频迭代（cli 两天 8+ commits；sdk 四天 41 commits） | pin 只锚 release；watchdog 区分「未发版 master 变动（info）」与「已发版漂移（action）」 |
-| SDK 发布无 tag，release→commit 映射不确定 | CD1：workflow run API 反查 + 推动上游打 tag；映射落地前 skeleton 标注「推断锚」 |
+| SDK 发布无 tag，release→commit 映射不确定 | CD1 已拍板：上游打 tag 推进中，落地前过渡用 workflow run API 反查；skeleton 标注「推断锚」 |
 | 行号与现状漂移 | 行号引用以调研日为准，实施前按当时 master 重验 |
 
 ## 11. 证据与相关设计
