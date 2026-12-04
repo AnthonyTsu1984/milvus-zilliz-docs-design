@@ -254,6 +254,11 @@ CA-WP8 是**横切改造**，可独立于 WP6/WP7 进行，但必须在 WP2/WP5 
   - `shared-docs/<group>/cloud-proposals-adjudication.json`（新增，随组提交的裁决账本）
   - `scripts/docs-workflow/test-matrix.json`、`deploy/contracts/path-filters.json`
 
+- **两种模式的语义是反的（D1 已定为"PR 必须带 diff"）**：
+  - **报告模式**（`stage_cloud_patches=false`，逃生舱）：片段没写进 PR，`accept` = 落盘。默认动作必须是 `defer`，因为沉默不能等于发布。
+  - **暂存模式**（默认）：片段**已经在 PR 的 diff 里**并已过构建，`accept` = 保留（只是记录"已看过"），`reject` / `defer` = **把该片段回退**。此时**沉默 = 随 PR 合入而发布**，这和任何普通 PR 一致——合入本身就是人的动作。
+  - 因此回复的默认值在暂存模式下应预填 `accept`（= 不改动任何字节，发出去等于没做），人要动的是把特定条目改成 `reject` / `defer`。**绝不能预填 `reject`**，否则"照抄模板发出去"会静默撤掉全部云端改动。
+
 - **裁决 schema（v1，回复块）**：
 
 ```json
@@ -263,18 +268,19 @@ CA-WP8 是**横切改造**，可独立于 WP6/WP7 进行，但必须在 WP2/WP5 
   "proposals_sha256": "9f2c…",
   "decisions": [
     { "id": "cp-001", "action": "accept" },
-    { "id": "cp-new", "action": "accept", "content_file": "volume-snapshot.md", "channel": "next" },
     { "id": "cp-003", "action": "reject", "reason": "内部工具类，不写公开文档" },
     { "id": "cp-004", "action": "defer" }
   ]
 }
 ```
 
-  - `action` 是封闭集 `accept | reject | defer`；`defer` 保持待议，下一轮重新列出。
+  - `action` 是封闭集 `accept | reject | defer`，在暂存模式下的含义见上：`accept` 不动字节，`reject` 永久回退且不再提案，`defer` 本次回退、下一轮重新提案。
   - `proposals_sha256` 绑定到**具体那一版**提案。lane 重跑后提案会变，旧回复若引用了旧哈希必须**整体拒绝**并回报新模板，绝不把决定套到不同内容上。
   - `reject` 必须带非空 `reason`，并写入裁决账本；同一逻辑页同一来源的拒绝不再重复提案。
-  - 新页的 `accept` **必须显式**给出 `content_file` 与 `channel`（body 里的模板已预填，人只需保留或改）。因为 `content_file` 决定发布 URL、`channel` 决定是否立刻上 current，这两项不能靠默认值替人决定。
-  - 未知 `id`、未知字段、`accept` 缺字段 → 整条命令拒绝并回报原因，不做部分应用。
+  - **回退也是写操作，也必须过构建**：`reject`/`defer` 把目标文件恢复成暂存前的字节后，仍要跑一次沙盒构建（既有片段彼此独立，这一步通常必然绿，但代价极低，且能抓住"回退后本组本来就不绿"这种基线问题）。
+  - `accept` 不做任何写入；它的价值是把"哪几条已被谁在哪个 commit 上看过"记进裁决账本，让确认评论能报出「已复核 N 条 / 移除 M 条 / 未复核 K 条」。
+  - 新页在**报告模式**下 `accept` 必须显式给出 `content_file` 与 `channel`（决定发布 URL 与是否立刻上 current，不能靠默认值替人拍板）；在暂存模式下这些已经写进 PR 的登记行，`reject` 只需按 id 回退。
+  - 未知 `id`、未知字段、`reject` 缺 `reason` → 整条命令拒绝并回报原因，不做部分应用。
 
 - **channel 的体现与处置**：
   - `manual.yaml` 的 `cloud_pages[logical]` 支持 `channel: current | next | retire-in-next`，**缺省等价于 `both`**（`core/manual-config.ts`、`adapters/manual-page.ts`）。
@@ -288,9 +294,15 @@ CA-WP8 是**横切改造**，可独立于 WP6/WP7 进行，但必须在 WP2/WP5 
 ```markdown
 ## Cloud-content proposals — reply to adjudicate
 
-Copy the block below into a **comment** on this PR, change `defer` to `accept`
-or `reject`, then post. Editing this pull request body does nothing: the executor
-reads comments only.
+The changes below are **already in this PR's diff** and already pass a full
+`shared-docs build`. Review them like any other change.
+
+To drop one, copy the block below into a **comment** and change that item's
+`accept` to `reject` (never propose it again) or `defer` (re-propose next round).
+Everything left as `accept` stays in the PR. If you post nothing, the PR ships
+everything it contains — same as any other pull request.
+
+Editing this pull request body does nothing: the executor reads comments only.
 
 <!-- cloud-proposals-adjudication begin -->
 {
@@ -298,18 +310,23 @@ reads comments only.
   "group": "node",
   "proposals_sha256": "9f2c…",
   "decisions": [
-    { "id": "cp-001", "action": "defer" },
-    { "id": "cp-new", "action": "defer", "content_file": "volume-snapshot.md", "channel": "next" },
-    { "id": "cp-003", "action": "defer" }
+    { "id": "cp-001", "action": "accept" },
+    { "id": "cp-003", "action": "accept" }
   ]
 }
 <!-- cloud-proposals-adjudication end -->
 
-### `cp-new` · new page · `Volume/VolumeSnapshot.md`
-- Channel: `next` — registers NEXT-only; the next promotion flips it to both channels.
-- Proposed content file: `volume-snapshot.md` → this becomes the published slug.
+### `cp-001` · `Volume/VolumeManager.md` · `content/VolumeManager.md`
+- Channel: `both` (declared in `manual.yaml`)
 - Evidence: `sdk-source` `src/Volume.ts:VolumeManagerConfig:1-4`
-- Gate: build-proven in a sandbox (1 build)
+- Gate: build-proven (1 build)
+- Summary: The config gained a field the page does not document.
+
+### `cp-new` · new page · `Volume/VolumeSnapshot.md` · `content/volume-snapshot.md`
+- Channel: `next` — registers NEXT-only; the next promotion flips it to both channels.
+- Content file `volume-snapshot.md` becomes the published slug.
+- Evidence: `sdk-source` `src/Volume.ts:VolumeSnapshotManager:12-30`
+- Gate: build-proven (1 build)
 - Summary: The SDK added a snapshot API with no Cloud page yet.
 ```
 
@@ -321,8 +338,8 @@ reads comments only.
   3. 顶层 `permissions: contents: read`；唯一写步骤持 PAT；该 job 不配置任何模型凭据。
   4. 幂等：确认评论与提交信息都记录评论 id 与 `proposals_sha256`；重复命令按内容比对为 no-op。
   5. concurrency 复用 `shared-docs-manual-lane-<group>`，避免与定时 lane 抢同一组锁。
-  6. **accept 必须仍然过构建**：复用 CA-WP3 的沙盒构建证明（沙盒组 = `<tmp>/<group>`），只有整组构建通过才落盘；不通过则该条回滚并回报诊断，其余条目不受影响。
-  7. **新页落盘是定点文本插入**：只在 `cloud_pages:` 映射末尾插入 `  <logical>:` / `    file: …` / `    channel: next` 三行，**绝不走 YAML 解析再序列化**——node 的 `manual.yaml` 有 3500+ 行，往返会重排整份文件、把评审 diff 变成不可读。`cloud_pages:` 段不存在时（如 rust）在文件末尾追加一个新区块，并在回报中注明。
+  6. **回退必须仍然过构建**：`reject`/`defer` 把目标文件恢复成暂存前的字节后，复用 CA-WP3 的沙盒构建证明（沙盒组 = `<tmp>/<group>`）再跑一次；不通过则该条如实报错并保持原状，其余条目不受影响。`accept` 不写任何字节。
+  7. **回退要成组**：新页的登记行（`cloud_pages` 里那三行）与它的 `content/` 文件必须一起回退，只回退其一会让组进入 `TRANSFORM_CONTENT_NOT_FOUND` 或留下孤儿内容。回退登记行时**只在 `cloud_pages:` 段内做定点文本删除**，**绝不走 YAML 解析再序列化**——node 的 `manual.yaml` 有 3500+ 行，往返会重排整份文件、把评审 diff 变成不可读。
   8. 落盘后写裁决账本并提交，同一条命令的重复投递按评论 id 判定为 no-op。
 
 - **验证命令**：
@@ -381,7 +398,7 @@ reads comments only.
 
 | # | 决策点 | 推荐默认值 | 影响范围 |
 |---|---|---|---|
-| D1 | 阶段 1 是否在首轮就允许 Agent 直接修改候选 PR 中的已有 `content/*.md` 片段？ | 首轮默认 `stage_cloud_patches=false`（仅输出 PR body 提案 + artifact），连续 2 周人工审阅命中率稳定后再切 `true`。 | CA-WP3 |
+| D1 | 阶段 1 是否在首轮就允许 Agent 直接修改候选 PR 中的已有 `content/*.md` 片段？ | **是，默认开启**（用户拍板）：一个只报告"我本来会改什么"的 PR 就是 issue，没有可逐行评审的 diff。因此候选 PR 必须携带它提议的片段，评审人看的是真实改动。`stage_cloud_patches=false` 保留为**报告模式的逃生舱**，仅用于排查。判据：（a）不许出现"构建绿但语义错→事后回滚"，出现即切回 false 排查；（b）`workflow-policy` 把默认值钉成 `true`，防止悄悄退回只报告。 | CA-WP3 |
 | D2 | 云侧能力真值（`zdoc-matrix`）在 GitHub Actions 中如何供给？ | 通过定期同步或只读构建产物提供的静态 JSON 快照（`--matrix-snapshot`），缺省时降级为仅用本仓 REST OpenAPI + 现有 `content/`，不在 CI 启动外部 MCP。 | CA-WP2 |
 | D3 | 层 2（`shared-docs-cloud-pages-refresh.yml`）的定时频率？ | **已定：每日低峰**（用户拍板）。SDK 源码云侧独有模块的发版频率低于 `web-content` 文档提交，且零 diff 时零模型消耗，因此按日跑的成本可接受；排程放在低峰时段错开 `docs-production-dev` 之外的负载。 | CA-WP6 |
 | D3b | 是否给 CA-WP6 加跨运行的模型支出上限/告警？ | **不加**（用户拍板，理由：内容上线优先）。现有预算只有单次运行维度（`MAX_CHANGED_PAGES=30`、`maxGateBuilds`、`maxDiffBytes`、`maxPromptBytes`）。若日后成本失控，先看 `cloud-pages-propose-report.json` 的 `summary` 与 `gate_builds`，再决定是否补上限；不要在没有实际失控证据前先加刹车。 | CA-WP6 |
