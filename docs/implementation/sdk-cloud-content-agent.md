@@ -48,7 +48,12 @@
      │
      ▼
   CA-WP6 (shared-docs-cloud-pages-refresh.yml 独立工作流 + Node 首组试点 + 新 SDK 接入清单)
+     │
+     ▼
+  CA-WP7 (PR 回复驱动裁决：部分/全部同意提案 → 确定性落盘 + 构建证明 + channel 登记)
 ```
+
+CA-WP7 是**交互层**，不改动任何提案阶段的规则；它只在人已经明确拍板之后，把决定确定性地转写成分支上的提交。因此在 CA-WP5 的提案命中率经人工观察稳定、且 CA-WP6 已用真实组跑出提案之后才立项开工。
 
 | 编号 | 名称 | 依赖 | 交付形态 | 预估粒度 |
 |---|---|---|---|---|
@@ -61,6 +66,7 @@
 | **CA-WP4** | `cloud-source.yaml` 契约与语言无关源码 diff 提取器 | CA-WP0b | `zdoc` PR（core + adapter + 单测） | 中（1–2 天） |
 | **CA-WP5** | `cloud_pages` 起草 Agent 与 `shared-docs build` 校验闸 | CA-WP1, CA-WP4 | `zdoc` PR（脚本 + 校验 + 合成多 SDK 测试） | 中（2 天） |
 | **CA-WP6** | `shared-docs-cloud-pages-refresh.yml` 工作流与 Node 试点 | CA-WP5 | `zdoc` PR（工作流 + `shared-docs/node/cloud-source.yaml` + 文档） | 中（1–2 天） |
+| **CA-WP7** | PR 回复驱动的提案裁决（部分/全部同意 → 确定性落盘 + channel 登记） | CA-WP3, CA-WP5, CA-WP6 | `zdoc` PR（工作流 + 裁决执行器 + 契约测试） | 中（2 天） |
 
 ---
 
@@ -197,7 +203,7 @@
   - `packages/docs-tooling/src/shared-docs/core/cloud-source.ts`（移除"必须已发布"交叉校验与逐 watcher 新页开关，见 D4）
   - `scripts/docs-workflow/test-matrix.json`
 - **具体改动**：
-  1. 基于 `CA-WP4` 产出的 diff 包 + 当前 `shared-docs/<group>/content/<page>.md` + 同组已发布页面标题/文件名索引（防止编造无效站内相对链接），调用模型起草每个受影响 `cloud_pages` 的更新后 Markdown 正文与变更证据列表（强制引用源码文件路径与公开符号）。
+  1. 基于 `CA-WP4` 产出的 diff 包 + 当前 `shared-docs/<group>/content/<page>.md` + 同组已发布页面标题/文件名索引（防止编造无效站内相对链接），调用模型起草每个受影响 `cloud_pages` 的更新后 Markdown 正文与变更证据列表（强制引用源码文件路径与公开符号）。正文提案使用 `kind: update_cloud_page`（D7）：它表示"替换该页整页正文"，创建与编辑共用，由 `new_page` 区分；`update_transform_fragment` 属于共享页 lane，本 lane 出现该 kind 必须拒绝。
   2. **未在 `manual.yaml` 的 `cloud_pages` 中登记的页面同样起草**（D4）：模型须从零撰写整页并提议一个 `content/` 文件名（该文件名决定发布 slug），条目与页面结论都标 `new_page: true`；这类页面**只在沙盒里**临时登记以取得构建证明，真 `manual.yaml` 与真 `content/` 保持字节不变。人类可见的 `cloud-pages-proposals.md` 单列"待人工登记"一节，`cloud-pages-propose-report.json` 同步给出 `new_pages[]`，避免新页与改页在评审时难以分辨。
   3. 写入临时工作副本后，调用真实的 `pnpm docs-tooling shared-docs build --shared-docs ...` 执行全量硬校验（H1 检查、双向链接与锚点检查、`checkProductNames`、MDX 编译、整页通道无嵌套 `<NextChannel>`）。
   4. 单页校验失败时隔离丢弃该页文件写入，保留其诊断信息在 `cloud-pages-proposals.json` 与 PR body 中；其余校验通过的页面可进入候选分支。
@@ -227,6 +233,93 @@
   - `pnpm test:workflow-policy && pnpm test:workflow-matrix`
   - 手动 `workflow_dispatch` 对 `node` 跑一次演练并核验 artifact 与 draft PR。
 
+#### CA-WP7：PR 回复驱动的提案裁决（部分/全部同意 → 确定性落盘）
+
+**定位**：这是交互层，不改变任何提案阶段的规则。提案是 advisory，采纳必须是人拍板；本工作包只解决"人拍板之后，怎样把决定确定性地转写成分支上的提交"，让人不必手工改 `content/` 与 `manual.yaml`。
+**前置**：CA-WP3 已把 `cloud-proposals.md` 接进候选 PR body；CA-WP5 已产出带 `new_page` 与 `channel` 的提案；CA-WP6 已用真实组验证提案质量。**命中率未经人工观察稳定前不开工**，否则是在给一个没人用的清单做交互层。
+
+- **改动文件**：
+  - `.github/workflows/shared-docs-proposals-adjudicate.yml`（新增）
+  - `scripts/docs-workflow/shared-docs-adjudicate-proposals.js`（新增：严格解析 + 确定性落盘 + 构建证明）
+  - `scripts/docs-workflow/shared-docs-adjudicate-proposals.test.js`（新增）
+  - `shared-docs/<group>/cloud-proposals-adjudication.json`（新增，随组提交的裁决账本）
+  - `scripts/docs-workflow/test-matrix.json`、`deploy/contracts/path-filters.json`
+
+- **裁决 schema（v1，回复块）**：
+
+```json
+{
+  "schema_version": 1,
+  "group": "node",
+  "proposals_sha256": "9f2c…",
+  "decisions": [
+    { "id": "cp-001", "action": "accept" },
+    { "id": "cp-new", "action": "accept", "content_file": "volume-snapshot.md", "channel": "next" },
+    { "id": "cp-003", "action": "reject", "reason": "内部工具类，不写公开文档" },
+    { "id": "cp-004", "action": "defer" }
+  ]
+}
+```
+
+  - `action` 是封闭集 `accept | reject | defer`；`defer` 保持待议，下一轮重新列出。
+  - `proposals_sha256` 绑定到**具体那一版**提案。lane 重跑后提案会变，旧回复若引用了旧哈希必须**整体拒绝**并回报新模板，绝不把决定套到不同内容上。
+  - `reject` 必须带非空 `reason`，并写入裁决账本；同一逻辑页同一来源的拒绝不再重复提案。
+  - 新页的 `accept` **必须显式**给出 `content_file` 与 `channel`（body 里的模板已预填，人只需保留或改）。因为 `content_file` 决定发布 URL、`channel` 决定是否立刻上 current，这两项不能靠默认值替人决定。
+  - 未知 `id`、未知字段、`accept` 缺字段 → 整条命令拒绝并回报原因，不做部分应用。
+
+- **channel 的体现与处置**：
+  - `manual.yaml` 的 `cloud_pages[logical]` 支持 `channel: current | next | retire-in-next`，**缺省等价于 `both`**（`core/manual-config.ts`、`adapters/manual-page.ts`）。
+  - 因此**新页必须以 `channel: next` 登记**：否则它会立刻出现在 current 通道上，等于宣称这页在本次发布之前就存在。模板默认填 `next`，人可显式改成 `current`（明知后果）或 `retire-in-next`（下架）。
+  - 通道翻转不需要新机制：现有 promote 命令已把 `cloud_pages[].channel: next` 的页翻成双通道可见，并在报告 `cloudPagesPromoted` 中列出。WP7 只负责把 `next` 写进登记，后续由既有 promotion 流程负责。
+  - 提案工件与裁决回报都显示通道：`items[].channel`、`report.new_pages[].channel`、"待人工登记"一节写明 `channel: next`；执行器的确认评论逐条列出生效的 `channel`。
+
+- **PR body 模板（人看到的样子）**：
+
+```markdown
+## Cloud-content proposals — reply to adjudicate
+
+Copy the block below into a **comment** on this PR, change `defer` to `accept`
+or `reject`, then post. Editing this pull request body does nothing: the executor
+reads comments only.
+
+<!-- cloud-proposals-adjudication begin -->
+{
+  "schema_version": 1,
+  "group": "node",
+  "proposals_sha256": "9f2c…",
+  "decisions": [
+    { "id": "cp-001", "action": "defer" },
+    { "id": "cp-new", "action": "defer", "content_file": "volume-snapshot.md", "channel": "next" },
+    { "id": "cp-003", "action": "defer" }
+  ]
+}
+<!-- cloud-proposals-adjudication end -->
+
+### `cp-new` · new page · `Volume/VolumeSnapshot.md`
+- Channel: `next` — registers NEXT-only; the next promotion flips it to both channels.
+- Proposed content file: `volume-snapshot.md` → this becomes the published slug.
+- Evidence: `sdk-source` `src/Volume.ts:VolumeManagerConfig:1-4`
+- Gate: build-proven in a sandbox (1 build)
+- Summary: The SDK added a snapshot API with no Cloud page yet.
+```
+
+  模板里出现的标记是**惰性文本**：执行器只解析**评论**正文，从不解析 PR body；且拒收任何 bot 身份的评论。这两条同时成立，所以 body 里带标记不会造成机器人自我批准。
+
+- **执行器规则**：
+  1. 触发 `issue_comment: types: [created]`，仅 `pull_request`；分支须匹配 `shared-docs-<mode>/<group>-*` 或 `shared-docs-cloud-pages/<group>-*`。
+  2. 身份：评论者登录名必须在仓库变量 allowlist 内；**变量未配置时执行器整体关闭**（fail-closed）。bot 身份一律拒收。
+  3. 顶层 `permissions: contents: read`；唯一写步骤持 PAT；该 job 不配置任何模型凭据。
+  4. 幂等：确认评论与提交信息都记录评论 id 与 `proposals_sha256`；重复命令按内容比对为 no-op。
+  5. concurrency 复用 `shared-docs-manual-lane-<group>`，避免与定时 lane 抢同一组锁。
+  6. **accept 必须仍然过构建**：复用 CA-WP3 的沙盒构建证明（沙盒组 = `<tmp>/<group>`），只有整组构建通过才落盘；不通过则该条回滚并回报诊断，其余条目不受影响。
+  7. **新页落盘是定点文本插入**：只在 `cloud_pages:` 映射末尾插入 `  <logical>:` / `    file: …` / `    channel: next` 三行，**绝不走 YAML 解析再序列化**——node 的 `manual.yaml` 有 3500+ 行，往返会重排整份文件、把评审 diff 变成不可读。`cloud_pages:` 段不存在时（如 rust）在文件末尾追加一个新区块，并在回报中注明。
+  8. 落盘后写裁决账本并提交，同一条命令的重复投递按评论 id 判定为 no-op。
+
+- **验证命令**：
+  - `pnpm test:for-change -- .github/workflows/shared-docs-proposals-adjudicate.yml scripts/docs-workflow/shared-docs-adjudicate-proposals.js`
+  - `pnpm test:workflow-policy && pnpm test:workflow-matrix`
+  - 实弹：在真实候选 PR 下用 allowlist 账号回复一条 accept（既有页 + 新页各一条）、一条 reject，核验提交内容、构建证明、`channel` 登记与确认评论；再重复投递同一条命令验证 no-op。
+
 ---
 
 ## 4. 通用门禁与安全铁律（所有工作包必须遵守）
@@ -246,3 +339,6 @@
 | D2 | 云侧能力真值（`zdoc-matrix`）在 GitHub Actions 中如何供给？ | 通过定期同步或只读构建产物提供的静态 JSON 快照（`--matrix-snapshot`），缺省时降级为仅用本仓 REST OpenAPI + 现有 `content/`，不在 CI 启动外部 MCP。 | CA-WP2 |
 | D3 | 层 2（`shared-docs-cloud-pages-refresh.yml`）的定时频率？ | 每周两次（或每日低峰），因为 SDK 源码云侧独有模块发版频率低于 `web-content` 文档提交，且零 diff 时零模型消耗。 | CA-WP6 |
 | D4 | 层 2 是否允许 Agent 提出“新建此前不存在的 `cloud_pages` 页面”？ | **提案不受限，采纳必须人工**：`watchers[].cloud_pages[]` 是提案范围声明，新页照常起草并标 `new_page`，但任何自动路径都不得写 `manual.yaml` 或真 `content/`——沙盒登记只用于取得构建证明，人类在 PR 里确认 slug 与登记后才落地。原设计用 `allow_new_pages` 默认关在**提案**阶段掐掉信号，与本 lane 其余部分"自由提案、绝不自动采纳"的原则相反；它担心的情况（把内部工具类写成公开文档）由人工评审 draft PR 处置，不靠封提案。 | CA-WP4 / CA-WP5 / CA-WP6 |
+| D5 | 人的裁决从哪里进入流水线？ | PR **评论**里的结构化回复块（`issue_comment` 驱动），不解析 PR body、不解析自由文本。身份走仓库变量 allowlist，变量未配置时执行器整体关闭；bot 身份一律拒收。每条回复绑定 `proposals_sha256`，提案变了旧回复整体失效。 | CA-WP7 |
+| D6 | 新登记的云页落在哪个发布通道？ | 一律 `channel: next`（缺省 `both` 会让新页立刻出现在 current 通道，等于宣称它此前已存在）。通道翻转不新增机制：现有 promote 命令已把 `channel: next` 的云页翻成双通道可见并记 `cloudPagesPromoted`。人可在回复里显式覆盖为 `current` 或 `retire-in-next`。 | CA-WP5 / CA-WP7 |
+| D7 | 云页正文提案用哪种 `kind`？ | 新增 `update_cloud_page`（"替换整页正文"，创建与编辑共用，`new_page` 区分），`update_transform_fragment` 保留给共享页 lane 里真正注入 transform 片段的场景。先前因为只有后者能携带正文而复用，导致新页提案的 `kind` 字面撒谎。 | CA-WP1 / CA-WP5 |
