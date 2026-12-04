@@ -383,7 +383,8 @@ reads comments only.
 |---|---|---|---|
 | D1 | 阶段 1 是否在首轮就允许 Agent 直接修改候选 PR 中的已有 `content/*.md` 片段？ | 首轮默认 `stage_cloud_patches=false`（仅输出 PR body 提案 + artifact），连续 2 周人工审阅命中率稳定后再切 `true`。 | CA-WP3 |
 | D2 | 云侧能力真值（`zdoc-matrix`）在 GitHub Actions 中如何供给？ | 通过定期同步或只读构建产物提供的静态 JSON 快照（`--matrix-snapshot`），缺省时降级为仅用本仓 REST OpenAPI + 现有 `content/`，不在 CI 启动外部 MCP。 | CA-WP2 |
-| D3 | 层 2（`shared-docs-cloud-pages-refresh.yml`）的定时频率？ | 每周两次（或每日低峰），因为 SDK 源码云侧独有模块发版频率低于 `web-content` 文档提交，且零 diff 时零模型消耗。 | CA-WP6 |
+| D3 | 层 2（`shared-docs-cloud-pages-refresh.yml`）的定时频率？ | **已定：每日低峰**（用户拍板）。SDK 源码云侧独有模块的发版频率低于 `web-content` 文档提交，且零 diff 时零模型消耗，因此按日跑的成本可接受；排程放在低峰时段错开 `docs-production-dev` 之外的负载。 | CA-WP6 |
+| D3b | 是否给 CA-WP6 加跨运行的模型支出上限/告警？ | **不加**（用户拍板，理由：内容上线优先）。现有预算只有单次运行维度（`MAX_CHANGED_PAGES=30`、`maxGateBuilds`、`maxDiffBytes`、`maxPromptBytes`）。若日后成本失控，先看 `cloud-pages-propose-report.json` 的 `summary` 与 `gate_builds`，再决定是否补上限；不要在没有实际失控证据前先加刹车。 | CA-WP6 |
 | D4 | 层 2 是否允许 Agent 提出“新建此前不存在的 `cloud_pages` 页面”？ | **提案不受限，采纳必须人工**：`watchers[].cloud_pages[]` 是提案范围声明，新页照常起草并标 `new_page`，但任何自动路径都不得写 `manual.yaml` 或真 `content/`——沙盒登记只用于取得构建证明，人类在 PR 里确认 slug 与登记后才落地。原设计用 `allow_new_pages` 默认关在**提案**阶段掐掉信号，与本 lane 其余部分"自由提案、绝不自动采纳"的原则相反；它担心的情况（把内部工具类写成公开文档）由人工评审 draft PR 处置，不靠封提案。 | CA-WP4 / CA-WP5 / CA-WP6 |
 | D5 | 人的裁决从哪里进入流水线？ | PR **评论**里的结构化回复块（`issue_comment` 驱动），不解析 PR body、不解析自由文本。身份走仓库变量 allowlist，变量未配置时执行器整体关闭；bot 身份一律拒收。每条回复绑定 `proposals_sha256`，提案变了旧回复整体失效。 | CA-WP7 |
 | D6 | 新登记的云页落在哪个发布通道？ | 一律 `channel: next`（缺省 `both` 会让新页立刻出现在 current 通道，等于宣称它此前已存在）。通道翻转不新增机制：现有 promote 命令已把 `channel: next` 的云页翻成双通道可见并记 `cloudPagesPromoted`。人可在回复里显式覆盖为 `current` 或 `retire-in-next`。 | CA-WP5 / CA-WP7 |
