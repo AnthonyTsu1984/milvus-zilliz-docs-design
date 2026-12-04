@@ -4,7 +4,7 @@
 
 **参与方**：zdoc 工具链（`packages/docs-tooling/src/reference/`、`packages/docs-tooling/src/manuals/registry.ts`、`scripts/docs-workflow/`）、GitHub Actions（新增 `{cli,terraform,cloud-sdk}-upstream-{drift-watchdog,refresh}.yml`）、zdoc 维护者（fragments 与生成器评审）、文档工程师（叙述与三语译文评审）。
 
-**状态**：2026-12-04 定稿初稿，同日评审拍板：第 9.1 节 D1–D11 全部按推荐采纳（含仓库形态裁决=不建独立仓、不用 submodule）；新增第三实例 cloud-sdk（依据 2026-12-04 探测，原文见 [research/evidence/cloud-sdk-reference/](../../research/evidence/cloud-sdk-reference/)），其 CD1–CD4 亦于同日拍板（见 9.2，其中 CD3 由用户补充裁决：extras 门控面系其它工具的包装入口，文档外链对应工具官方文档而非自行撰写）。**全案已无开放决策点，未实施**。文中行号引用以调研日（2026-12-01 / 2026-12-04）的 zdoc 与上游为准，实施前须按当时 master 重验。
+**状态**：2026-12-04 定稿初稿，同日评审拍板：第 9.1 节 D1–D11 全部按推荐采纳（含仓库形态裁决=不建独立仓、不用 submodule）；新增第三实例 cloud-sdk（依据 2026-12-04 探测，原文见 [research/evidence/cloud-sdk-reference/](../../research/evidence/cloud-sdk-reference/)），其 CD1–CD4 亦于同日拍板（见 9.2，其中 CD3 由用户补充裁决：extras 门控面系其它工具的包装入口，文档外链对应工具官方文档而非自行撰写）。**全案已无开放决策点，未实施**。文中行号引用以调研日（2026-12-01 / 2026-12-04）的 zdoc 与上游为准，实施前须按当时 master 重验。2026-12-04 追加冻结：Agent 刷新沙箱铁律（D12）与「共享骨架 + 三 adapter」实现裁决（D13），见 2.4 与 9.3。
 
 ---
 
@@ -59,28 +59,33 @@ Agent 不变量（与设计 12 一致）：Agent 只在候选 PR 阶段运行，
 ### 2.2 代码位置
 
 ```
-packages/docs-tooling/src/reference/cli/              # master
-  contracts/      fragment / inventory / lock / skeleton / ledger 五份 JSON Schema
-  meta/commands/  按资源组分片的命令 fragments（内联 x-i18n 三语文案）
-  meta/categories.json · fragment-inventory.json
-  meta/upstream/{cli-upstream-lock.json, ledger.json}
-  templates/      Nunjucks 模板
-  extractor/extract_cli_skeleton.py    # vendored Click 反射提取器
-  upstreamDiff/{lock,ledger,diff,mirror,assembler,applier}.js
-  index.js / cliGen.js / cliDerivationManifest.js
+packages/docs-tooling/src/reference/
+  common/                                   # master，三实例共享（P1 起逐步上提）
+    agentSandbox/                            # manifest 白名单 / preflight / 输出收集 / 批预算（见 2.4）
+    upstreamLoop/                            # lock / ledger / diff / mirror / assembler / applier（按实例注入 schema 与 validator）
+    derivationManifest/                      # 泛化版 manifest（CLI 的 cliDerivationManifest 在 P1 上提）
 
-packages/docs-tooling/src/reference/terraform/        # master，同构布局
-  meta/{resources/, provider.json, upstream/terraform-upstream-lock.json}
-  schemaExtract/   # pinned release 二进制 + terraform providers schema -json
-  ...
+  cli/                                      # master，实例 = 三个 adapter
+    contracts/ meta/commands/ meta/categories.json meta/fragment-inventory.json
+    meta/upstream/{cli-upstream-lock.json, ledger.json}
+    templates/ extractor/extract_cli_skeleton.py
+    adapters/{extract.js, pageContract.js, pin.js}   # 注入 common/upstreamLoop 与 common/agentSandbox
+    index.js / cliGen.js / cliDerivationManifest.js
 
-packages/docs-tooling/src/reference/cloud-sdk/        # master，同构布局
-  meta/{services/, client.json, upstream/cloud-sdk-upstream-lock.json}
-  extractor/extract_sdk_skeleton.py    # vendored 反射+AST 混合提取器
-  ...
+  terraform/                                # 同构：只实现自己的三个 adapter
+    meta/{resources/, provider.json, upstream/terraform-upstream-lock.json}
+    schemaExtract/                            # pinned release 二进制 + terraform providers schema -json
+    adapters/{extract.js, pageContract.js, pin.js}
+
+  cloud-sdk/                                # 同构：只实现自己的三个 adapter
+    meta/{services/, client.json, upstream/cloud-sdk-upstream-lock.json}
+    extractor/extract_sdk_skeleton.py
+    adapters/{extract.js, pageContract.js, pin.js}
 
 .github/workflows/{cli,terraform,cloud-sdk}-upstream-{drift-watchdog,refresh}.yml
 ```
+
+布局纪律（D13）：**共享骨架只有一份，产品差异只允许存在于三个 adapter**（提取器 / 页面契约与模板 / pin 解析）。P0 已按实例落地 CLI 全套（`cli/` 当前自带 cliFragments / cliGen / cliDerivationManifest，已验证 133 页零差异）；P1 以 CLI 为宿主把 agentSandbox 与 upstreamLoop 写入 `common/`，把 CLI 薄成 adapter；Terraform / cloud-sdk 接入时只新增 adapter，不复制刷新循环。REST 的 `rest/upstreamDiff` 暂不重构，等第二个消费者出现再提取；任何「为让第二处跑通而改同一段逻辑」的重复，一律上提 `common/`。
 
 发布产物（dev，进 `candidateDerivedPaths`，由 sync 在候选提交上确定性重生成，两端禁手改）：`content/{en,zh-CN}/reference/{cli/cli,terraform,cloud-sdk}/`、`generated/{en,zh-CN}/sidebars/{cli,terraform,cloud-sdk}.sidebar.js`、`generated/*/manifests/{cli,terraform,cloud-sdk}-derivation.json`、（CLI 选三语直出时）`i18n/ja-JP/.../cli/cli/`。
 
@@ -93,6 +98,29 @@ packages/docs-tooling/src/reference/cloud-sdk/        # master，同构布局
 3. **「真值在专门仓、生产在 zdoc」的形态已经存在**。cli/cloud-sdk 的上游真相本就在专门仓（私有 `zilliztech/zilliz-cloud` monorepo），terraform 真值在第三个仓（provider repo）——提取器 + pin 正是该形态的实现，不需要 submodule 牵线。fragments 是 docs 团队撰写评审的**叙述层**（含 zh/ja 三语文案），天然属于 zdoc；REST 的 38 个 fragments（带中文翻译）已在公共 zdoc in-repo 运转，即先例。
 4. **备选「fragments 放 zilliz-cloud 真值旁边」不成立**：terraform 真值在另一个仓，无法单一安放；三语叙述的评审权在 docs 团队不在 SDK 团队。
 5. **评审路由有轻量解**：CODEOWNERS 按路径路由（`reference/cli/**` / `reference/terraform/**` / `reference/cloud-sdk/**` 各自指定 reviewer），无需建仓。
+
+### 2.4 Agent 刷新沙箱：输入白名单、只写沙箱、成品出关（2026-12-04 用户裁决，D12）
+
+铁律：**模型只能在 sandbox 里写；只有必要的素材可以进 sandbox；只有写好的内容才能出 sandbox**。sandbox 是一个指定目录；实现参照翻译工作流（下列事实均为 2026-12-04 zdoc 实测）：
+
+- sandbox = 一次性的独立目录。翻译先例：`agenticProvider.js run --site-dir <dir> --sandbox-mode workspace-write`，CI 中 site-dir 为全新 checkout 的 `GITHUB_WORKSPACE`。
+- **manifest 即白名单**：item 采用 exact-keys 校验（翻译先例 `{sourcePath,targetPath,sourceHash,locale,type,reason}`）＋ 安全相对路径断言 ＋ `targetPath === expectedTargetPath`，模型不能自选落点。
+- **出关 = 确定性校验 + hash 核对**：翻译先例以 `validate-translation-file.js` 作为 agent 可调用的 verification tool；跑完后只按 manifest 声明的 target 逐个校验（`targetFileHash`）并收集，声明范围外的写入一律丢弃。
+- **上下文控制**：翻译先例 chunk 目标 16000 字符 / 上限 20000，按 group manifest 分批（`--max-files`）＋限并发；既有译文作语义种子，模型只写增量。
+- **先 preflight 再付费**：在 throwaway 文件上验证 sandbox 可用性（写沙箱外必须失败），不通过即 fail-closed、零模型调用。
+
+三个云侧实例的落地形态（共用一个 `common/agentSandbox/`，仅 validator 与 assembler 由实例注入）：
+
+```
+$RUNNER_TEMP/<product>-agent/<run-id>/
+  in/     # 只读白名单：被触碰的 fragment 组文件、对应 diff slice、骨架 slice、证据摘录、既有 zh/ja 译文种子
+  out/    # 唯一可写：fragments/<Group>.json（候选）＋ notes.json（未决项）
+```
+
+- agent 以 `cwd=out/`、`sandboxMode=workspace-write` 启动，写入物理上只能落在 `out/`；preflight 断言「写 `in/` 必须失败」。
+- 出关四道闸：① schema / 契约校验（三语完整、slug 唯一）；② 命令集合不增不减；③ **结构字段必须等于骨架**（提取器是结构真值，模型只能产 prose 与 `x-i18n`）；④ 结构变更由宿主确定性 assembler 应用（REST 先例），模型永不写路径或值。
+- 上下文预算：一次调用 = 一个 fragment 组 + 其 diff slice；`<PRODUCT>_AGENT_BATCH_TARGET_CHARS` / `_MAX_CHARS` 默认 16000 / 20000，并发 2；永不把全量 fragment 集塞进上下文；未变节点的旧译文原样复用。
+- 任一条不过 → 整批丢弃并列入 refresh PR 的未决清单，绝不半发布。
 
 ## 3. zilliz-cli 实例设计
 
@@ -197,7 +225,7 @@ packages/docs-tooling/src/reference/cloud-sdk/        # master，同构布局
 | 分期 | zilliz-cli | Terraform | cloud-sdk |
 |---|---|---|---|
 | **P0 源真相 + 骨架 + 影子验证** | 契约 schema / 生成器 / derivation + dev 三语 bootstrap + 临时目录 diff 审计（133 slug 零变化、无断链） | lock（pin v0.6.46）+ 42 fragment 骨架 + tfGen + registry 接线 + parity 契约 | **已完成**（本篇增补即 P0）；CD1–CD4 已拍板（9.2），P1 可启动 |
-| **P1 提取器 + pin + watchdog（只读）** | Click 提取器 + 只读 watchdog + cliv14 vs v2.0.x 差距清单 | schema 提取步骤 + 只读 release watchdog | **搭 CLI 便车**：harness 扩 `sdk-upstream` 目标，影子 skeleton diff（零页面切换） |
+| **P1 提取器 + pin + watchdog（只读）** | **共享 sandbox harness（`common/agentSandbox/`，CLI 为宿主）+ Click 提取器** + 只读 watchdog + cliv14 vs v2.0.x 差距清单 | schema 提取步骤 + 只读 release watchdog（三个 adapter 接入共享 harness） | **搭 CLI 便车：只写三个 adapter** 接入同一 harness，影子 skeleton diff（零页面切换） |
 | **P2 生产切换** | registry 切源 + candidateDerivedPaths + lane 下线 + 翻译豁免 | refresh workflow + sync 重生成接线（复用 CLI 落地件） | 半独立：fragment 契约 + 生成器 + registry 接线独立做（Global 面接 REST 交叉锚；Region 面绿地无存量迁移） |
 | **P3 自动刷新 + 内容补齐** | refresh PR + v2.0 新命令分批补齐 + IA 改版（配 301） | UAT3 冒烟 + L1 / L2 阶梯进评审清单 + matrix 交叉校验 | refresh PR + Region / 数据面叙述补齐 + matrix 新源投喂 |
 
@@ -213,6 +241,8 @@ CLI 先行的理由：①紧迫性——现网已在发布 v1.4 过期命令面�
 | slug 冲突 / 孤儿页 | inventory 契约 fail-closed |
 | pin 升级后 skeleton 与 fragments 冲突 | mirror 合并保护：结构变化确定性覆盖，已有人工叙述与 `x-i18n` 自动保留，仅新增节点进 agent 补写清单 |
 | 上游重构导致提取器失效（`_call` 签名变更 / Click 用法变化） | hermetic fixture 单测捕获；失效时 fail-closed 不误发 |
+| sandbox preflight 失败 / sandbox 不可用 | fail-closed，不调用模型，输出报告退出（翻译先例：throwaway 探针在付费前拦截） |
+| 模型试图写声明外路径或申报外文件 | 宿主拒绝并整批丢弃；`out/` 之外无写权限（workspace-write + `cwd=out`） |
 
 ## 8. 设计理由
 
@@ -222,6 +252,8 @@ CLI 先行的理由：①紧迫性——现网已在发布 v1.4 过期命令面�
 - **为什么 cloud-sdk 生成器独立于上游 `api-reference.md`**：上游文档是 pinned 生成产物（无三语、无叙述深度、形态不合站内参考页），作为叙述种子 + parity 互校对象，而非 fork 源——保持 zdoc 侧对页面形态与三语的完全所有权（CD4 同款结论）。
 - **为什么 CLI 先行**：见第 6 节。
 - **为什么 Terraform landing 零例外**：沿用 rust 决策（绿地无 master 例外）；CLI 的 `Overview.md` 是既有事实，保持不变，不回改已投产契约。
+- **为什么 Agent 只在沙箱里写**：模型只产 prose 候选，结构真值来自提取器、落盘由宿主确定性 assembler 完成；「白名单入 + 单向出关」既控制上下文成本，又让「模型误写仓库」在物理上不可能（D12，2.4）。
+- **为什么共享骨架 + 三 adapter**：三个实例的差异只在输入形态（提取器）、页面形态（契约与模板）与 pin 语义；刷新循环与沙箱机制完全同构。复制三份会让 preflight、hash 核对、mirror 保护等每一处修复都要改三遍并漂移（D13，2.2）。
 
 ## 9. 决策点
 
@@ -250,6 +282,13 @@ CLI 先行的理由：①紧迫性——现网已在发布 v1.4 过期命令面�
 | CD3 | 数据面 extras 门控（`[milvus]` / `[spark]` / `[ray]`）收录边界 | **按默认安装面收录；extras 门控入口系其它工具的包装入口（用户补充裁决），文档外链被包装工具官方文档（pymilvus / Apache Spark / Ray），不自行撰写包装内容、不独立成页** |
 | CD4 | 与上游 `docs/api-reference.md` 的关系 | **生成器独立**；以其为叙述种子 + parity 互校对象，不做 fork |
 
+### 9.3 已拍板（实现骨架与 Agent 沙箱，2026-12-04）
+
+| # | 决策 | 决定 |
+|---|---|---|
+| D12 | Agent 阶段沙箱形态 | **输入白名单进、只写 sandbox（指定目录）、成品才出、上下文按批控制**；实现参照翻译工作流（site-dir + manifest 白名单 + 确定性 validator + 16k/20k chunk + 付费前 preflight），见 2.4 |
+| D13 | 三实例共享骨架 vs 各写一套 | **共享骨架只有一份（`reference/common/`），产品差异只允许在三个 adapter（提取器 / 页面契约与模板 / pin 解析）**；P1 以 CLI 为宿主上提，Terraform / cloud-sdk 只写 adapter；REST `rest/upstreamDiff` 暂不重构，第二个消费者出现后再提取；禁止第三份拷贝 |
+
 ## 10. 风险与缓解
 
 | 风险 | 缓解 |
@@ -269,4 +308,4 @@ CLI 先行的理由：①紧迫性——现网已在发布 v1.4 过期命令面�
   - [research/evidence/cli-terraform-reference/2026-12-01-terraform-research.md](../../research/evidence/cli-terraform-reference/2026-12-01-terraform-research.md)
   - [research/evidence/cloud-sdk-reference/2026-12-04-cloud-sdk-probe.md](../../research/evidence/cloud-sdk-reference/2026-12-04-cloud-sdk-probe.md)
 - 相关设计：[10 SDK Reference](./10-sdk-reference.md)（shared-docs 整册模式及其适用前提；其「Python」指 pymilvus 生态，与本文 cloud-sdk 无关）、[12 全 SDK 共用的云侧内容提案 Agent](./12-sdk-cloud-content-agent.md)（Agent 不变量：单飞、降级安全、封闭决策、零自动采纳）、[11 中文 Guides 翻译与发布](./11-zh-cn-translation-pipeline.md)（翻译链参照）。
-- zdoc 侧投产参照：`rest-upstream-refresh.yml` / `rest-upstream-drift-watchdog.yml` / `packages/docs-tooling/src/reference/rest/`。
+- zdoc 侧投产参照：`rest-upstream-refresh.yml` / `rest-upstream-drift-watchdog.yml` / `packages/docs-tooling/src/reference/rest/`；Agent 沙箱参考实现：`scripts/translation/{agenticProvider,agentRunner,validate-translation-file,chunker,manifest}.js`（site-dir、白名单 manifest、确定性 validator、16000/20000 字符上下文预算、付费前 preflight）。
