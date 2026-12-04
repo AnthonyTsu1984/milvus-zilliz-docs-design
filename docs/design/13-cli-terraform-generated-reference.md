@@ -117,10 +117,12 @@ $RUNNER_TEMP/<product>-agent/<run-id>/
   out/    # 唯一可写：fragments/<Group>.json（候选）＋ notes.json（未决项）
 ```
 
-- agent 以 `cwd=out/`、`sandboxMode=workspace-write` 启动，写入物理上只能落在 `out/`；preflight 断言「写 `in/` 必须失败」。
+- agent 以 `cwd=out/`、`sandboxMode=workspace-write` 启动，写入物理上只能落在 `out/`；preflight 断言「写 `in/` 必须失败」。这与翻译 CI 的 `danger-full-access` **有意不同**：云侧三线的 runner 是临时环境，但我们不需要全盘写权限，用更严模式（用户裁决 2026-12-04）。
 - 出关四道闸：① schema / 契约校验（三语完整、slug 唯一）；② 命令集合不增不减；③ **结构字段必须等于骨架**（提取器是结构真值，模型只能产 prose 与 `x-i18n`）；④ 结构变更由宿主确定性 assembler 应用（REST 先例），模型永不写路径或值。
+- **输出粒度（用户裁决 2026-12-04）**：模型产出的是**节点级 prose patch**（command + 字段路径），**不是整文件覆盖**；**不允许增删 Admonition / 示例 / 表格**等结构内容——结构由提取器与宿主 assembler 决定，新增示例或 Admonition 一律人工补。整文件覆盖会让人写文案被顺手重写，节点级 patch 让“只改该改的”在机制上成立。
 - 上下文预算：一次调用 = 一个 fragment 组 + 其 diff slice；`<PRODUCT>_AGENT_BATCH_TARGET_CHARS` / `_MAX_CHARS` 默认 16000 / 20000，并发 2；永不把全量 fragment 集塞进上下文；未变节点的旧译文原样复用。
 - 任一条不过 → 整批丢弃并列入 refresh PR 的未决清单，绝不半发布。
+- **凭据复用（用户裁决 2026-12-04）**：提取与刷新沿用现有 `REST_UPSTREAM_GITHUB_TOKEN`（私有仓 contents:read）与 `REST_UPSTREAM_REFRESH_PAT`（推分支/开 PR/触发 workflow），不新申请；等权限或爆炸半径有硬要求时再拆独立 token。
 
 ## 3. zilliz-cli 实例设计
 
@@ -225,7 +227,7 @@ $RUNNER_TEMP/<product>-agent/<run-id>/
 | 分期 | zilliz-cli | Terraform | cloud-sdk |
 |---|---|---|---|
 | **P0 源真相 + 骨架 + 影子验证** | 契约 schema / 生成器 / derivation + dev 三语 bootstrap + 临时目录 diff 审计（133 slug 零变化、无断链） | lock（pin v0.6.46）+ 42 fragment 骨架 + tfGen + registry 接线 + parity 契约 | **已完成**（本篇增补即 P0）；CD1–CD4 已拍板（9.2），P1 可启动 |
-| **P1 提取器 + pin + watchdog（只读）** | **共享 sandbox harness（`common/agentSandbox/`，CLI 为宿主）+ Click 提取器** + 只读 watchdog + cliv14 vs v2.0.x 差距清单 | schema 提取步骤 + 只读 release watchdog（三个 adapter 接入共享 harness） | **搭 CLI 便车：只写三个 adapter** 接入同一 harness，影子 skeleton diff（零页面切换） |
+| **P1 提取器 + pin + watchdog（只读）** | **共享 sandbox harness（`common/agentSandbox/`，CLI 为宿主）+ Click 提取器** + 只读 watchdog + cliv14 vs v2.0.x 差距清单（P1 只做 CLI adapter，SDK/TF 随后） | schema 提取步骤 + 只读 release watchdog（三个 adapter 接入共享 harness，CLI harness 稳定后） | **搭 CLI 便车：只写三个 adapter** 接入同一 harness，影子 skeleton diff（零页面切换；P1 末段或独立小 PR，不阻塞 CLI） |
 | **P2 生产切换** | registry 切源 + candidateDerivedPaths + lane 下线 + 翻译豁免 | refresh workflow + sync 重生成接线（复用 CLI 落地件） | 半独立：fragment 契约 + 生成器 + registry 接线独立做（Global 面接 REST 交叉锚；Region 面绿地无存量迁移） |
 | **P3 自动刷新 + 内容补齐** | refresh PR + v2.0 新命令分批补齐 + IA 改版（配 301） | UAT3 冒烟 + L1 / L2 阶梯进评审清单 + matrix 交叉校验 | refresh PR + Region / 数据面叙述补齐 + matrix 新源投喂 |
 
@@ -286,7 +288,7 @@ CLI 先行的理由：①紧迫性——现网已在发布 v1.4 过期命令面�
 
 | # | 决策 | 决定 |
 |---|---|---|
-| D12 | Agent 阶段沙箱形态 | **输入白名单进、只写 sandbox（指定目录）、成品才出、上下文按批控制**；实现参照翻译工作流（site-dir + manifest 白名单 + 确定性 validator + 16k/20k chunk + 付费前 preflight），见 2.4 |
+| D12 | Agent 阶段沙箱形态 | **输入白名单进、只写 sandbox（指定目录）、成品才出、上下文按批控制**；落地细则（用户 2026-12-04 二轮裁决）：`workspace-write + cwd=out`（严于翻译 CI 的 `danger-full-access`）、模型输出为**节点级 prose patch**（不整文件覆盖、不增删 Admonition/示例/表格）、凭据复用 `REST_UPSTREAM_*`；实现参照翻译工作流（site-dir + manifest 白名单 + 确定性 validator + 16k/20k chunk + 付费前 preflight），见 2.4 |
 | D13 | 三实例共享骨架 vs 各写一套 | **共享骨架只有一份（`reference/common/`），产品差异只允许在三个 adapter（提取器 / 页面契约与模板 / pin 解析）**；P1 以 CLI 为宿主上提，Terraform / cloud-sdk 只写 adapter；REST `rest/upstreamDiff` 暂不重构，第二个消费者出现后再提取；禁止第三份拷贝 |
 
 ## 10. 风险与缓解
