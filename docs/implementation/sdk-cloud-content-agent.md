@@ -194,7 +194,8 @@ CA-WP8 是**横切改造**，可独立于 WP6/WP7 进行，但必须在 WP2/WP5 
   1. 定义并校验 `shared-docs/<group>/cloud-source.yaml` 与 `cloud-source.lock.yaml`：
      - `watchers[].cloud_pages[]` 是**提案范围声明**，不要求已存在于同组 `manual.yaml` 的 `cloud_pages`：已登记页的漂移与尚未登记的**新页**都在范围内，登记与否只决定该页是"改稿"还是"待人工登记的新页"（见 D4）。因此不做"必须已发布"的交叉校验，也不设逐 watcher 的新页开关；
      - 校验 `rest_openapi_refs` 路径存在且不越界；
-     - 校验 `lock_file` commit 为 40 位 hex SHA 且为跟踪分支祖先。
+     - 校验 `lock_file` commit 为 40 位 hex SHA 且为跟踪分支祖先；
+     - `watchers[].track` 默认按**分支**解析：分支已删除而同名 tag 仍在时直接失败（`CLOUD_SOURCE_TRACK_DELETED`），不得静默跟随冻结的 tag 后永远报"无变更"；确需跟随 tag 的 watcher 显式声明 `track_kind: tag`（默认 `branch`），因为 ref 名字本身无法表达意图。
   2. 实现 `extractCloudSourceDiff`：
      - 仅用通用 Git 命令提取命中 `source_globs` 的增删改文件与 unified diff（按字节预算截断并标明 `truncated`）；
      - 若配置了 `rest_openapi_refs`，提取对应 OpenAPI 片段的当前 schema 摘要；
