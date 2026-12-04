@@ -179,7 +179,7 @@
   - `scripts/docs-workflow/test-matrix.json`
 - **具体改动**：
   1. 定义并校验 `shared-docs/<group>/cloud-source.yaml` 与 `cloud-source.lock.yaml`：
-     - 校验每个 `watchers[].cloud_pages[]` 必须已存在于同组 `manual.yaml` 的 `cloud_pages`（或在显式 `allow_new_pages: true` 时允许新页提案）；
+     - `watchers[].cloud_pages[]` 是**提案范围声明**，不要求已存在于同组 `manual.yaml` 的 `cloud_pages`：已登记页的漂移与尚未登记的**新页**都在范围内，登记与否只决定该页是"改稿"还是"待人工登记的新页"（见 D4）。因此不做"必须已发布"的交叉校验，也不设逐 watcher 的新页开关；
      - 校验 `rest_openapi_refs` 路径存在且不越界；
      - 校验 `lock_file` commit 为 40 位 hex SHA 且为跟踪分支祖先。
   2. 实现 `extractCloudSourceDiff`：
@@ -194,12 +194,14 @@
 - **改动文件**：
   - `scripts/docs-workflow/shared-docs-cloud-pages-propose.js`（新增）
   - `scripts/docs-workflow/shared-docs-cloud-pages-propose.test.js`（新增）
+  - `packages/docs-tooling/src/shared-docs/core/cloud-source.ts`（移除"必须已发布"交叉校验与逐 watcher 新页开关，见 D4）
   - `scripts/docs-workflow/test-matrix.json`
 - **具体改动**：
   1. 基于 `CA-WP4` 产出的 diff 包 + 当前 `shared-docs/<group>/content/<page>.md` + 同组已发布页面标题/文件名索引（防止编造无效站内相对链接），调用模型起草每个受影响 `cloud_pages` 的更新后 Markdown 正文与变更证据列表（强制引用源码文件路径与公开符号）。
-  2. 写入临时工作副本后，调用真实的 `pnpm docs-tooling shared-docs build --shared-docs ...` 执行全量硬校验（H1 检查、双向链接与锚点检查、`checkProductNames`、MDX 编译、整页通道无嵌套 `<NextChannel>`）。
-  3. 单页校验失败时隔离丢弃该页文件写入，保留其诊断信息在 `cloud-pages-proposals.json` 与 PR body 中；其余校验通过的页面可进入候选分支。
-  4. 单测使用两套不同语言的合成 SDK 仓库 fixture（例如 TypeScript + Rust/Python）验证零语言耦合。
+  2. **未在 `manual.yaml` 的 `cloud_pages` 中登记的页面同样起草**（D4）：模型须从零撰写整页并提议一个 `content/` 文件名（该文件名决定发布 slug），条目与页面结论都标 `new_page: true`；这类页面**只在沙盒里**临时登记以取得构建证明，真 `manual.yaml` 与真 `content/` 保持字节不变。人类可见的 `cloud-pages-proposals.md` 单列"待人工登记"一节，`cloud-pages-propose-report.json` 同步给出 `new_pages[]`，避免新页与改页在评审时难以分辨。
+  3. 写入临时工作副本后，调用真实的 `pnpm docs-tooling shared-docs build --shared-docs ...` 执行全量硬校验（H1 检查、双向链接与锚点检查、`checkProductNames`、MDX 编译、整页通道无嵌套 `<NextChannel>`）。
+  4. 单页校验失败时隔离丢弃该页文件写入，保留其诊断信息在 `cloud-pages-proposals.json` 与 PR body 中；其余校验通过的页面可进入候选分支。
+  5. 单测使用两套不同语言的合成 SDK 仓库 fixture（例如 TypeScript + Rust/Python）验证零语言耦合。
 - **验证命令**：
   - `pnpm test:for-change -- scripts/docs-workflow/shared-docs-cloud-pages-propose.js`
 
@@ -219,6 +221,7 @@
   2. **新 SDK 接入清单（沉淀到 `shared-docs/README.md`）**：
      - 接入层 1：只需按 [10 SDK Reference](../design/10-sdk-reference.md) 建立 `shared-docs/<sdk>/manual.yaml` 并登记到 `registry.ts`，**零额外改动**即自动进入每日多 SDK 矩阵与共享页云侧提案。
      - 接入层 2（可选，有 `cloud_pages` 时）：新增 `shared-docs/<sdk>/cloud-source.yaml` 与 `cloud-source.lock.yaml`，声明源码仓库与 watcher globs 即可自动纳管。
+     - 接入层 2 的注意事项（D4）：`watchers[].cloud_pages[]` 里尚未在 `manual.yaml` 登记的页会被当作**新页提案**（`new_page: true`，只在沙盒取得构建证明），不会自动成为公开页。新页落地需要人工在 `manual.yaml` 的 `cloud_pages` 下补一条 `{file: <content 文件名>}` 并确认 slug；由于该文件名决定发布 URL，文件名的取舍是人的决定而非模型的决定。同理，写错逻辑路径（本意是既有页的 typo）会以"新页"形式出现，评审时按 `new_pages` 一节核对。
 - **验证命令**：
   - `pnpm test:for-change -- .github/workflows/shared-docs-cloud-pages-refresh.yml shared-docs/node/cloud-source.yaml`
   - `pnpm test:workflow-policy && pnpm test:workflow-matrix`
@@ -242,4 +245,4 @@
 | D1 | 阶段 1 是否在首轮就允许 Agent 直接修改候选 PR 中的已有 `content/*.md` 片段？ | 首轮默认 `stage_cloud_patches=false`（仅输出 PR body 提案 + artifact），连续 2 周人工审阅命中率稳定后再切 `true`。 | CA-WP3 |
 | D2 | 云侧能力真值（`zdoc-matrix`）在 GitHub Actions 中如何供给？ | 通过定期同步或只读构建产物提供的静态 JSON 快照（`--matrix-snapshot`），缺省时降级为仅用本仓 REST OpenAPI + 现有 `content/`，不在 CI 启动外部 MCP。 | CA-WP2 |
 | D3 | 层 2（`shared-docs-cloud-pages-refresh.yml`）的定时频率？ | 每周两次（或每日低峰），因为 SDK 源码云侧独有模块发版频率低于 `web-content` 文档提交，且零 diff 时零模型消耗。 | CA-WP6 |
-| D4 | 层 2 是否允许 Agent 提出“新建此前不存在的 `cloud_pages` 页面”？ | 首期默认 `allow_new_pages: false`（只追踪已在 `manual.yaml` 登记的 `cloud_pages` 漂移），防止误把内部工具类起草成公开文档；后续按需按 watcher 开启。 | CA-WP4 / CA-WP5 |
+| D4 | 层 2 是否允许 Agent 提出“新建此前不存在的 `cloud_pages` 页面”？ | **提案不受限，采纳必须人工**：`watchers[].cloud_pages[]` 是提案范围声明，新页照常起草并标 `new_page`，但任何自动路径都不得写 `manual.yaml` 或真 `content/`——沙盒登记只用于取得构建证明，人类在 PR 里确认 slug 与登记后才落地。原设计用 `allow_new_pages` 默认关在**提案**阶段掐掉信号，与本 lane 其余部分"自由提案、绝不自动采纳"的原则相反；它担心的情况（把内部工具类写成公开文档）由人工评审 draft PR 处置，不靠封提案。 | CA-WP4 / CA-WP5 / CA-WP6 |
