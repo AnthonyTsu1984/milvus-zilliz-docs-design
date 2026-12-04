@@ -406,7 +406,14 @@ Editing this pull request body does nothing: the executor reads comments only.
 结论：**不能靠穷举 glob，也不能要求先把所有参数枚举完才能工作**。做法是"枚举语义类 + 运行时启发式发现"。
 
 - **具体改动**：
-  1. **语义词表**（`cloud-param-lexicon.ts`，纯函数）：每个语义键带正例拼写与**负例上下文**。起始集：`cluster` / `instance` / `project` / `integration` / `session` / `volume` / `region` / `organization` / `import_job` / `telemetry` / `cu`。`session` 的正例是 `session(` 方法、`MilvusClientSession`、"pinned to a cluster"、注入 `cluster_id`；负例是一致性级别 `Session` 与 `session_ts`。
+  1. **语义词表：单一管理点（人工可改）**。词表是**一份数据文件**，不是散落在配置或代码里的正则：
+     - `packages/docs-tooling/src/shared-docs/core/cloud-param-lexicon.yaml` —— **唯一真源**。加语义类、加修饰词、加负例、写来源说明都只改这一处，不需要动代码；
+     - `cloud-param-lexicon.ts` 只做**加载 + 校验 + 归一化/匹配/打分**，不含词条。加载时 fail-closed：未知字段、重复语义键、非法正则、显式 alias 与另一类语义键冲突都直接拒绝；
+     - **全 SDK 共用一份**：组配置只引用 `semantic:<key>`，不复制词条、不做组级分叉；确需新增类别时改这份 YAML，并在 `notes` 写明来源 SDK 与触发样例（例如 `session` 的来源就是 node 的 `MilvusClient.session` 与 `Client/session.md`）；
+     - 每类的结构：`key`（token 序列）、`match`（可选：与 key 不同形的额外 token 序列）、`negative_contexts`（正则 + 样例）、`cloud_only`、`evidence`（云独有模块 glob，供 T1 加分）、`notes`；
+     - **手工扩展流程**：T1 发现只写入 run artifact 的 `cloud-param-lexicon-proposals.json`（identifier、所在文件/行、上下文、建议类别），**绝不自动改 YAML**；人按提案编辑 YAML、提 PR，跑词表校验 + 负例回归后才生效；
+     - **负例即测试数据**：每个 `negative_contexts` 条目都带样例（`negative_samples`），测试逐条断言"不命中"，避免后续加词时忘了加守卫；
+     - 起始集：`cluster` / `instance` / `project` / `integration` / `session` / `volume` / `region` / `organization` / `import_job` / `telemetry` / `cu`。`session` 的正例是 `session(` 方法、`MilvusClientSession`、"pinned to a cluster"、注入 `cluster_id`；负例是一致性级别 `Session` 与 `session_ts`。
   2. **归一化**：驼峰 / 下划线 / 连字符 / 全大写 / **连写小写**（`clusterid` 按最长已知前缀拆成 `cluster`+`id`）→ token 序列；`id`/`name`/`get`/`set`/`is` 只作修饰词，不作语义键；`Type.field` 按同一 hunk 内共现匹配。
   3. **归因三级（逐 hunk）**：
      - **T0 精确**：命中页面声明的语义锚点 → `matched_by: semantic:<key> @ file:line`；
@@ -423,7 +430,9 @@ Editing this pull request body does nothing: the executor reads comments only.
   - **9b 适配器归因**：归一化 + T0/T1/T2 + `matched_by`/`discovered` 报告字段；
   - **9c node 迁移**：scope 放宽到云独有模块族，10 个现有页 + `Client/session.md`（登记后）改为 page-centric 绑定并加语义锚点。
 - **改动文件**：
-  - `packages/docs-tooling/src/shared-docs/core/cloud-param-lexicon.ts`（新增：词表、归一化、打分）
+  - `packages/docs-tooling/src/shared-docs/core/cloud-param-lexicon.yaml`（新增：**唯一可手工维护的词表**——语义类、正例 token、负例正则与样例、evidence glob、notes）
+  - `packages/docs-tooling/src/shared-docs/core/cloud-param-lexicon.ts`（新增：加载 + 校验 + 归一化/匹配/打分，不含词条）
+  - `packages/docs-tooling/src/shared-docs/core/cloud-param-lexicon.test.ts`（新增：schema 校验、六种拼写归一、负例样例逐条断言、T1 打分）
   - `packages/docs-tooling/src/shared-docs/core/cloud-source.ts`（`sources` + `symbols`/`discovery` + 锚点存在性校验）
   - `packages/docs-tooling/src/shared-docs/adapters/cloud-source-diff.ts`（hunk 分解、每页 hunk 子集、归因字段）
   - `scripts/docs-workflow/shared-docs-cloud-pages-propose.js`（候选按页而非按 watcher 全页）
@@ -432,10 +441,10 @@ Editing this pull request body does nothing: the executor reads comments only.
   - 各自测试、`scripts/docs-workflow/test-matrix.json`
 - **验证命令**：
   - `pnpm test:for-change -- --base origin/master --head HEAD`
-  - `node --test` 词表单测与审计脚本测试
-  - `node scripts/docs-workflow/shared-docs-cloud-param-audit.js --group node`（四张表；`Client/session.md` 出现在"云页候选"）
+  - `node --test` 词表单测（schema 校验 + 每条 `negative_samples` 断言不命中）、审计脚本测试
+  - `node scripts/docs-workflow/shared-docs-cloud-param-audit.js --group node`（四张表；`Client/session.md` 出现在"云页候选"；同时产出 `cloud-param-lexicon-proposals.json`）
   - `pnpm typecheck && pnpm test:workflow-matrix && git diff --check`
-  - 单测须覆盖：六种拼写归一（含 `clusterid`）、负例不命中、T0/T1/T2 与报告字段、锚点缺失 fail-closed、每页只带命中 hunk。
+  - 单测须覆盖：六种拼写归一（含 `clusterid`）、负例不命中、T0/T1/T2 与报告字段、锚点缺失 fail-closed、每页只带命中 hunk、T1 提案只写 artifact 不改 YAML。
 
 ---
 
