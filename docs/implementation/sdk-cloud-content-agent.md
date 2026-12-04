@@ -228,6 +228,7 @@ CA-WP7 是**交互层**，不改动任何提案阶段的规则；它只在人已
      - 接入层 1：只需按 [10 SDK Reference](../design/10-sdk-reference.md) 建立 `shared-docs/<sdk>/manual.yaml` 并登记到 `registry.ts`，**零额外改动**即自动进入每日多 SDK 矩阵与共享页云侧提案。
      - 接入层 2（可选，有 `cloud_pages` 时）：新增 `shared-docs/<sdk>/cloud-source.yaml` 与 `cloud-source.lock.yaml`，声明源码仓库与 watcher globs 即可自动纳管。
      - 接入层 2 的注意事项（D4）：`watchers[].cloud_pages[]` 里尚未在 `manual.yaml` 登记的页会被当作**新页提案**（`new_page: true`，只在沙盒取得构建证明），不会自动成为公开页。新页落地需要人工在 `manual.yaml` 的 `cloud_pages` 下补一条 `{file: <content 文件名>}` 并确认 slug；由于该文件名决定发布 URL，文件名的取舍是人的决定而非模型的决定。同理，写错逻辑路径（本意是既有页的 typo）会以"新页"形式出现，评审时按 `new_pages` 一节核对。
+     - **源码仓可见性**：现有 `web-content` 与 `milvus-sdk-node` 都是 public，克隆是**匿名**的（`git clone` 不注入任何凭据，workflow 全程 `contents: read` + `persist-credentials: false`）。若将来接入的 SDK 源码仓是私有仓，需要给克隆步骤单独配一个**只读**凭据；**绝不复用交付用的那个 PAT**——否则一个能读私有源码的凭据会顺带拥有推分支的写权限，把"分析步骤无写能力"的隔离破掉。分析阶段不需要任何云侧凭据：云侧真值来自本仓 REST OpenAPI 片段与可选静态快照，不查询线上 API。
 - **验证命令**：
   - `pnpm test:for-change -- .github/workflows/shared-docs-cloud-pages-refresh.yml shared-docs/node/cloud-source.yaml`
   - `pnpm test:workflow-policy && pnpm test:workflow-matrix`
@@ -269,6 +270,7 @@ CA-WP7 是**交互层**，不改动任何提案阶段的规则；它只在人已
 
 - **channel 的体现与处置**：
   - `manual.yaml` 的 `cloud_pages[logical]` 支持 `channel: current | next | retire-in-next`，**缺省等价于 `both`**（`core/manual-config.ts`、`adapters/manual-page.ts`）。
+  - ⚠️ **描述值与可写值不是同一个集合**：提案工件的 `items[].channel` 是**描述**（四个值，`both` 表示"未声明"），而 `manual.yaml` 只接受**三个可声明值**。因此裁决回复里的 `channel` 是**指令**，必须限定为 `current | next | retire-in-next`——收到 `both` 要明确拒绝并说明"`both` 是未声明的描述，不是一个可以写入的声明"，绝不能原样写进 `manual.yaml`（那样会被 `CONFIG_CHANNEL_UNSUPPORTED` 打回，报错点离人的输入很远）。实现时应把这两个集合分别导出，不要让 WP7 从描述集合里取值。
   - 因此**新页必须以 `channel: next` 登记**：否则它会立刻出现在 current 通道上，等于宣称这页在本次发布之前就存在。模板默认填 `next`，人可显式改成 `current`（明知后果）或 `retire-in-next`（下架）。
   - 通道翻转不需要新机制：现有 promote 命令已把 `cloud_pages[].channel: next` 的页翻成双通道可见，并在报告 `cloudPagesPromoted` 中列出。WP7 只负责把 `next` 写进登记，后续由既有 promotion 流程负责。
   - 提案工件与裁决回报都显示通道：`items[].channel`、`report.new_pages[].channel`、"待人工登记"一节写明 `channel: next`；执行器的确认评论逐条列出生效的 `channel`。
