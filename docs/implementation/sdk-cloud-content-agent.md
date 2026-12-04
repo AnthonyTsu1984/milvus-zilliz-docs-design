@@ -49,6 +49,8 @@
      ▼
   CA-WP6 (shared-docs-cloud-pages-refresh.yml 独立工作流 + Node 首组试点 + 新 SDK 接入清单)
      │
+     ├──► CA-WP9 (云专有参数词表 + 启发式归因：9a 只读审计 → 9b 适配器 → 9c node 迁移)
+     │
      ▼
   CA-WP7 (PR 回复驱动裁决：部分/全部同意提案 → 确定性落盘 + 构建证明 + channel 登记)
 
@@ -60,6 +62,8 @@
 CA-WP7 是**交互层**，不改动任何提案阶段的规则；它只在人已经明确拍板之后，把决定确定性地转写成分支上的提交。因此在 CA-WP5 的提案命中率经人工观察稳定、且 CA-WP6 已用真实组跑出提案之后才立项开工。
 
 CA-WP8 是**横切改造**，可独立于 WP6/WP7 进行，但必须在 WP2/WP5 合并之后（它重写这两者的写作路径，同时做会互相踩）。
+
+CA-WP9 是对 **CA-WP4/WP5/WP6 归因模型的升级**：现行 watcher 以文件 glob 为唯一判据，既会把"一个文件变了"放大成"整组 `cloud_pages` 全成候选"（糙），又会漏掉云专有参数出现在未列入 glob 的文件里的情况（漏，实证：`MilvusClient.session(clusterId)` 与 `Client/session.md`）。WP9 把 scope、页绑定、归因拆开，并引入**运行时启发式发现**，不要求先枚举完所有参数才能工作。它排在 WP6 之后、可与 WP7 并行；与 WP8 都改 `shared-docs-cloud-pages-propose.js`，应先合 WP8 再开 WP9，避免互相 rebase。
 
 | 编号 | 名称 | 依赖 | 交付形态 | 预估粒度 |
 |---|---|---|---|---|
@@ -74,6 +78,7 @@ CA-WP8 是**横切改造**，可独立于 WP6/WP7 进行，但必须在 WP2/WP5 
 | **CA-WP6** | `shared-docs-cloud-pages-refresh.yml` 工作流与 Node 试点 | CA-WP5 | `zdoc` PR（工作流 + `shared-docs/node/cloud-source.yaml` + 文档） | 中（1–2 天） |
 | **CA-WP7** | PR 回复驱动的提案裁决（部分/全部同意 → 确定性落盘 + channel 登记） | CA-WP3, CA-WP5, CA-WP6 | `zdoc` PR（工作流 + 裁决执行器 + 契约测试） | 中（2 天） |
 | **CA-WP8** | 模型写作沙箱：写作走指定目录 + 有界修复回路 + 上下文按文件装载 | CA-WP2, CA-WP5 | `zdoc` PR（共享 helper + 两条 lane 改造 + 单测） | 中（2 天） |
+| **CA-WP9** | 云专有参数词表 + 启发式归因（scope/binding 分离、语义锚点、T0/T1/T2、页面清点） | CA-WP4, CA-WP5, CA-WP6；与 CA-WP8 顺序合并 | `zdoc` PR（9a 只读审计 / 9b 适配器 / 9c node 迁移；core + adapter + 脚本 + 单测） | 中（2–3 天） |
 
 ---
 
@@ -242,6 +247,7 @@ CA-WP8 是**横切改造**，可独立于 WP6/WP7 进行，但必须在 WP2/WP5 
   - `pnpm test:for-change -- .github/workflows/shared-docs-cloud-pages-refresh.yml shared-docs/node/cloud-source.yaml`
   - `pnpm test:workflow-policy && pnpm test:workflow-matrix`
   - 手动 `workflow_dispatch` 对 `node` 跑一次演练并核验 artifact 与 draft PR。
+- **已知局限（由 CA-WP9 升级，不在本包修）**：本包的 watcher 是**文件 glob 级**判据——watcher 内任一文件变则其全部 `cloud_pages` 成候选，未列入 glob 的文件里的云参数会被漏掉（实证：`MilvusClient.session(clusterId)` 未覆盖、`Client/session.md` 不在 `cloud_pages`）。CA-WP9 会把 scope/页绑定/归因拆开并加入语义锚点与启发式发现；本包的配置与工作流结构不需要推翻。
 
 #### CA-WP7：PR 回复驱动的提案裁决（部分/全部同意 → 确定性落盘）
 
@@ -388,6 +394,49 @@ Editing this pull request body does nothing: the executor reads comments only.
   - `pnpm test:translation`（本轮不改翻译 lane，仍须全绿，作为"没碰它"的证据）
   - 单测须覆盖：素材只出现声明项、目录外无写入期望、采集只取 `draft.md`、**单元超预算时隔离而非截断**、修复回路耗尽后隔离、诊断里不含绝对路径。
 
+#### CA-WP9：云专有参数词表与启发式归因（升级 CA-WP4/WP5/WP6 的归因模型）
+
+**动机（实证，pin `075cc300`）**：现行 watcher 的唯一判据是文件 glob，因此同时有两种病：
+
+- **糙**：watcher 内任一文件变更 → 该 watcher 的**全部** `cloud_pages` 成为候选并共用同一份 diff（`data-import` 改一行会让 8 页全进提案）。
+- **漏**：云专有参数出现在**未列入 glob** 的文件里时，相关页永远不会被提案。`milvus/MilvusClient.ts:92` 的 `session(clusterId: string): MilvusClientSession`（"pinned to a target cluster"，注入 `cluster_id`）是云专属，但现有 3 个 watcher 都没覆盖 `MilvusClient.ts`；`shared-docs/node/manual.yaml:775` 的 `Client/session.md` 甚至**不在 `cloud_pages`**，层 2 根本看不到这一页。
+- **同名不同义**：`milvus/const/milvus.ts:17` 的 `Session = 1` 是一致性级别，`milvus/types/Search.ts:249` 的 `session_ts` 是开源 search 会话时间戳——都不能触发云 session 页。
+- **拼写形态**：`clusterId` / `cluster_id` / `clusterid`（manual 描述与请求注入）/ `cluster-id` / `CLUSTER_ID` 都在实际语料里出现。
+
+结论：**不能靠穷举 glob，也不能要求先把所有参数枚举完才能工作**。做法是"枚举语义类 + 运行时启发式发现"。
+
+- **具体改动**：
+  1. **语义词表**（`cloud-param-lexicon.ts`，纯函数）：每个语义键带正例拼写与**负例上下文**。起始集：`cluster` / `instance` / `project` / `integration` / `session` / `volume` / `region` / `organization` / `import_job` / `telemetry` / `cu`。`session` 的正例是 `session(` 方法、`MilvusClientSession`、"pinned to a cluster"、注入 `cluster_id`；负例是一致性级别 `Session` 与 `session_ts`。
+  2. **归一化**：驼峰 / 下划线 / 连字符 / 全大写 / **连写小写**（`clusterid` 按最长已知前缀拆成 `cluster`+`id`）→ token 序列；`id`/`name`/`get`/`set`/`is` 只作修饰词，不作语义键；`Type.field` 按同一 hunk 内共现匹配。
+  3. **归因三级（逐 hunk）**：
+     - **T0 精确**：命中页面声明的语义锚点 → `matched_by: semantic:<key> @ file:line`；
+     - **T1 启发式发现**：未入词表但云倾向分数 ≥ 阈值的标识符，且 hunk 落在该页 scope 内 → 成候选并标 `discovered: <identifier> @ file:line`，同时进"待归类队列"；
+     - **T2 兜底**：只命中页面 `paths` → 成候选并标 `path-only`。
+     每页只带命中它的 hunk（不再整份 watcher diff 喂给组内所有页）。
+  4. **T1 打分信号**（可审计、可回归）：加分 = 云族 `*_id`/`*Id` 前缀；与已知云锚点同 hunk 或同文件共现；位于云独有模块（`bulkwriter/**`、`telemetry/**`、`http/Import.ts`、`MilvusClient.session`、`GlobalCluster`/`GlobalTopology`）；云 OpenAPI 片段同名；docstring 出现 cluster/cloud/project/instance。减分 = 命中负例上下文；只出现在测试、benchmark 或生成代码。**T1 只产生候选与词表提案，绝不自动改配置、绝不自动登记新页**。
+  5. **页面清点**：对组内**所有**手动页正文跑词表（含负例），命中云语义但不在 `cloud_pages` 的页进入"**云页候选**"报告（`Client/session.md` 是第一例）；是否登记为云页由人决定（与 D4 一致），但 lane 必须报出来，不能静默永久漏。
+  6. **配置形态**（v1 兼容）：新增 `sources[]`（repository / track / paths，pin 落在 source）+ `watchers[]` 变为 page-centric 绑定（`source`、可选 `paths`、`symbols: [semantic:*]`、`discovery`、`cloud_pages`）。没有 `sources` 时 watcher 自带 repository/track，语义等价现状，旧配置继续可读。
+  7. **四道闸**：① 锚点存在性——每条语义键（含连写形态）在 pin 的树上 `git grep -w` 必须命中，否则 fail-closed `CLOUD_SOURCE_SYMBOL_NOT_FOUND`；② 负例回归——一致性级别 `Session` 与 `session_ts` 的 hunk 必须不产生候选；③ 覆盖矩阵——"该绑未绑 / 死锚点 / 无锚页 / 云页候选"四张表只读进 CI；④ 发现队列——T1 结果待人确认后入词表，不入表的保留在报告里可追溯。
+- **边界**：T1 只决定"谁进入提案"，采纳仍由构建闸、链接闸、`validateCloudProposalItem` 与人工评审决定；新字段加在类型体深处、hunk 上下文不含类型名时，靠该页 `paths` 的文件级兜底命中（可选增强：`regions: [{path, symbol}]` 用括号/缩进配平解析类型体，解不出即 fail-closed）。
+- **分步落地**：
+  - **9a 只读审计**：词表 + 负例 + 页面清点 + 四张表，不改运行行为（先看清覆盖面，产出即含 `Client/session.md`）；
+  - **9b 适配器归因**：归一化 + T0/T1/T2 + `matched_by`/`discovered` 报告字段；
+  - **9c node 迁移**：scope 放宽到云独有模块族，10 个现有页 + `Client/session.md`（登记后）改为 page-centric 绑定并加语义锚点。
+- **改动文件**：
+  - `packages/docs-tooling/src/shared-docs/core/cloud-param-lexicon.ts`（新增：词表、归一化、打分）
+  - `packages/docs-tooling/src/shared-docs/core/cloud-source.ts`（`sources` + `symbols`/`discovery` + 锚点存在性校验）
+  - `packages/docs-tooling/src/shared-docs/adapters/cloud-source-diff.ts`（hunk 分解、每页 hunk 子集、归因字段）
+  - `scripts/docs-workflow/shared-docs-cloud-pages-propose.js`（候选按页而非按 watcher 全页）
+  - `scripts/docs-workflow/shared-docs-cloud-param-audit.js`（新增：只读四张表，支持 `--group` / `--json`）
+  - `shared-docs/node/cloud-source.yaml`（迁移为 `sources` + page-centric bindings）
+  - 各自测试、`scripts/docs-workflow/test-matrix.json`
+- **验证命令**：
+  - `pnpm test:for-change -- --base origin/master --head HEAD`
+  - `node --test` 词表单测与审计脚本测试
+  - `node scripts/docs-workflow/shared-docs-cloud-param-audit.js --group node`（四张表；`Client/session.md` 出现在"云页候选"）
+  - `pnpm typecheck && pnpm test:workflow-matrix && git diff --check`
+  - 单测须覆盖：六种拼写归一（含 `clusterid`）、负例不命中、T0/T1/T2 与报告字段、锚点缺失 fail-closed、每页只带命中 hunk。
+
 ---
 
 ## 4. 通用门禁与安全铁律（所有工作包必须遵守）
@@ -413,3 +462,5 @@ Editing this pull request body does nothing: the executor reads comments only.
 | D6 | 新登记的云页落在哪个发布通道？ | 一律 `channel: next`（缺省 `both` 会让新页立刻出现在 current 通道，等于宣称它此前已存在）。通道翻转不新增机制：现有 promote 命令已把 `channel: next` 的云页翻成双通道可见并记 `cloudPagesPromoted`。人可在回复里显式覆盖为 `current` 或 `retire-in-next`。 | CA-WP5 / CA-WP7 |
 | D7 | 云页正文提案用哪种 `kind`？ | 新增 `update_cloud_page`（"替换整页正文"，创建与编辑共用，`new_page` 区分），`update_transform_fragment` 保留给共享页 lane 里真正注入 transform 片段的场景。先前因为只有后者能携带正文而复用，导致新页提案的 `kind` 字面撒谎。 | CA-WP1 / CA-WP5 |
 | D8 | 模型写作的形态：整段回传 JSON，还是写文件？ | **写文件**：每个写作单元一个沙盒目录，只放声明的只读素材，模型只写 `draft.md`，只采集 `draft.md`，验证在工作区之外跑，失败进有界修复回路；超预算**拆单元**而不是截断。参照 `scripts/translation/agenticProvider.js` 的既有实现。注意其真实强制力是**上下文隔离而非写屏障**（生产用 `danger-full-access`），安全性靠下游闸兜底。 | CA-WP2 / CA-WP5 / CA-WP8 |
+| D9 | 私有 SDK 源码仓的凭据如何配置？ | **独立只读凭据，绝不复用交付 PAT**（用户拍板："可以加，需要时提醒我就好"）。今天的 `web-content` 与 `milvus-sdk-node` 都是 public，克隆全程匿名、`contents: read` + `persist-credentials: false`、零云侧凭据；将来私有仓的读凭据必须与交付写 PAT 分离，否则一个能读私有源码的 secret 顺带拥有推分支的 write 权限，"分析无写能力"的隔离失效。 | CA-WP6 / 未来 SDK 接入 |
+| D10 | watcher 的归因模型：继续按文件 glob，还是引入语义锚点与启发式发现？ | **语义锚点 + 启发式发现**：scope（repo/track/paths）与页绑定分离；每页声明 `symbols: [semantic:*]`；逐 hunk 按 T0 精确 / T1 启发（云倾向分数≥阈值，未入词表也可发现）/ T2 文件兜底归因，每页只带命中它的 hunk；T1 只产生候选与"待归类"提案，**绝不自动改配置或登记新页**。理由是纯文件 glob 同时会"一文件变更拉整组页"（糙）和"云参数在未列文件里就永远漏"（实证 `MilvusClient.session` 与 `Client/session.md`）。 | CA-WP4 / CA-WP5 / CA-WP6 / CA-WP9 |
