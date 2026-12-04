@@ -373,15 +373,20 @@ Editing this pull request body does nothing: the executor reads comments only.
      - 采集回来的内容一律视为不可信，安全性由**下游闸**（构建、链接、product-names、`validateCloudProposalItem`）保证，不由沙盒保证。
 
 - **改动文件**：
-  - `scripts/lib/agent-workspace.js`（新增：目录构造 + 采集，从翻译 lane 抽出并加单测；翻译 lane 的 `createAgentWorkspace` 改为薄包装）
-  - `scripts/docs-workflow/shared-docs-manual-cloud-propose.js`（WP2：改为写 `draft.md`，采集后走原校验）
-  - `scripts/docs-workflow/shared-docs-cloud-pages-propose.js`（WP5：同上，并把修复回路接到构建闸诊断）
+  - `packages/docs-tooling/src/reference/common/agentSandbox/`（扩展：`outputs` 支持 `draft`（`out/draft.md`，非 JSON），`allowedCommands` 对非 CLI 产品可选；角色沿用已定义的通用集 `fragment/diff/skeleton/evidence/seeds`。共享核心已由 #1723 落在这里，**不再另建一套 `scripts/lib/agent-workspace.js`**——同一套 prepare/preflight/collect 同时服务 CLI 与两条 docs lane）
+  - `scripts/lib/agent-thread.js`（新增：从 `scripts/translation/agenticProvider.js` 的 `createCodexCall` 抽出的通用 codex 线程运行器，可注入 `loadSdk` 供测试；只负责"在给定工作目录跑一个 prompt，回传文本与用量"，不含翻译专用提示词）
+  - `scripts/docs-workflow/shared-docs-manual-cloud-propose.js`（WP2：改为每个片段单元一个沙盒，模型写 `draft.md`，采集后走原校验）
+  - `scripts/docs-workflow/shared-docs-cloud-pages-propose.js`（WP5：同上——**单元=单页**，不再把多页打包进一次 JSON 响应；修复回路接构建闸诊断）
   - 两条 lane 的测试、`scripts/docs-workflow/test-matrix.json`
 
+- **与最初设计的两处偏离（已确认理由）**：
+  1. 共享沙盒不另建：`agentSandbox`（#1723）已是通用契约，扩展它比新建 `scripts/lib/agent-workspace.js` 更符合"共享核心"。
+  2. **翻译 lane 本轮不动**：它的 workspace 与提示词/分块/校验强耦合，为 CA-WP8 的目标（docs 两条 lane 不再截断）改它没有功能收益，却会动生产翻译链路。留作后续独立重构。
+
 - **验证命令**：
-  - `pnpm test:for-change -- scripts/lib/agent-workspace.js scripts/docs-workflow/shared-docs-manual-cloud-propose.js scripts/docs-workflow/shared-docs-cloud-pages-propose.js`
-  - `pnpm test:translation`（翻译 lane 改用共享 helper 后必须仍然全绿）
-  - 单测须覆盖：素材只出现声明项、目录外无写入期望、采集只取 `draft.md`、超预算走拆单元而非截断、修复回路耗尽后隔离、诊断里不含绝对路径。
+  - `pnpm test:for-change -- packages/docs-tooling/src/reference/common/agentSandbox scripts/lib/agent-thread.js scripts/docs-workflow/shared-docs-manual-cloud-propose.js scripts/docs-workflow/shared-docs-cloud-pages-propose.js`
+  - `pnpm test:translation`（本轮不改翻译 lane，仍须全绿，作为"没碰它"的证据）
+  - 单测须覆盖：素材只出现声明项、目录外无写入期望、采集只取 `draft.md`、**单元超预算时隔离而非截断**、修复回路耗尽后隔离、诊断里不含绝对路径。
 
 ---
 
