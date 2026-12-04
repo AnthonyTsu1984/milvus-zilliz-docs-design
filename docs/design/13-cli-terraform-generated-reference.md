@@ -1,10 +1,10 @@
-# 13 CLI 与 Terraform 参考文档的 Agent 生产（REST 式 fragments）
+# 13 CLI、Terraform 与 cloud-sdk 参考文档的 Agent 生产（REST 式 fragments）
 
-本篇定义把 **Zilliz CLI 参考文档**（现由飞书拉取）与 **Zilliz Cloud Terraform Provider 参考文档**（当前空缺）切换到「in-repo 源真相 fragments + 确定性生成器 + 上游提取器 + pin/watchdog/refresh」的生产方式，即复用 zdoc 已投产的 REST 数据面（`rest-upstream-refresh`）范式。它是 [10 SDK Reference](./10-sdk-reference.md) 的姊妹路线：shared-docs 整册模式适合「上游存在一个可 pin 的外部文档仓」的 SDK；CLI 与 Terraform 的上游真相是代码（Click 命令树 / provider schema），不走整册搬运。与 [12 全 SDK 共用的云侧内容提案 Agent](./12-sdk-cloud-content-agent.md) 共享同一套 Agent 不变量（单飞、降级安全、封闭集合决策、零自动采纳）。
+本篇定义把 **Zilliz CLI 参考文档**（现由飞书拉取）、**Zilliz Cloud Terraform Provider 参考文档**（当前空缺）与 **Zilliz Cloud Python SDK（`zilliz-sdk`）参考文档**（即将引入的第三云侧参考）切换到「in-repo 源真相 fragments + 确定性生成器 + 上游提取器 + pin/watchdog/refresh」的生产方式，即复用 zdoc 已投产的 REST 数据面（`rest-upstream-refresh`）范式。它是 [10 SDK Reference](./10-sdk-reference.md) 的姊妹路线：shared-docs 整册模式适合「上游存在一个可 pin 的外部文档仓」的 SDK；三个云侧实例的上游真相都是代码或 schema（Click 命令树 / provider schema / Python client + OpenAPI 生成代码），不走整册搬运。与 [12 全 SDK 共用的云侧内容提案 Agent](./12-sdk-cloud-content-agent.md) 共享同一套 Agent 不变量（单飞、降级安全、封闭集合决策、零自动采纳）。
 
-**参与方**：zdoc 工具链（`packages/docs-tooling/src/reference/`、`packages/docs-tooling/src/manuals/registry.ts`、`scripts/docs-workflow/`）、GitHub Actions（新增 `{cli,terraform}-upstream-{drift-watchdog,refresh}.yml`）、zdoc 维护者（fragments 与生成器评审）、文档工程师（叙述与三语译文评审）。
+**参与方**：zdoc 工具链（`packages/docs-tooling/src/reference/`、`packages/docs-tooling/src/manuals/registry.ts`、`scripts/docs-workflow/`）、GitHub Actions（新增 `{cli,terraform,cloud-sdk}-upstream-{drift-watchdog,refresh}.yml`）、zdoc 维护者（fragments 与生成器评审）、文档工程师（叙述与三语译文评审）。
 
-**状态**：2026-12-04 定稿初稿，待评审。依据 2026-12-01 对 zdoc `origin/master`/`origin/dev` 与上游 GitHub 的双线调研（原文见 [research/evidence/cli-terraform-reference/](../../research/evidence/cli-terraform-reference/)）；架构决策已具备，第 8 节 10 个决策点待拍板后实施。**未实施**。文中行号引用以调研日（2026-12-01）的 zdoc 为准，实施前须按当时 master 重验；zdoc 手册名单已于 12 月初收敛至 `registry.ts` 单一来源，方向与本篇一致。
+**状态**：2026-12-04 定稿初稿，同日评审拍板：第 9.1 节 D1–D11 全部按推荐采纳（含仓库形态裁决=不建独立仓、不用 submodule）；新增第三实例 cloud-sdk（依据 2026-12-04 探测，原文见 [research/evidence/cloud-sdk-reference/](../../research/evidence/cloud-sdk-reference/)）；第 9.2 节 CD1–CD4 为其新增待拍板点。**未实施**。文中行号引用以调研日（2026-12-01 / 2026-12-04）的 zdoc 与上游为准，实施前须按当时 master 重验。
 
 ---
 
@@ -28,29 +28,31 @@
 
 ### 1.3 为什么不是 shared-docs 整册模式（设计 10）
 
-shared-docs 整册模式的前提是「上游存在可 pin 的外部文档仓，且文档仓本身就是真值」。两条线都不满足：
+shared-docs 整册模式的前提是「上游存在可 pin 的外部文档仓，且文档仓本身就是真值」。三条线都不满足：
 
 - **CLI 没有上游文档仓。** 私有仓内 `docs/command-reference.md` 是约 75KB 的单页手写汇总，已落后于新命令；命令真相在 Click 代码里。
 - **Terraform 的 `docs/` 是 `tfplugindocs` 的渲染产物。** pin docs = pin 渲染结果而非真值；且页面叙述极薄（schema 表 + HCL），直接搬运得不到有价值的参考页。参数级真值应当直接对 schema 提取。
-- Rust 绿地接入已于 2026-12-02 全部落 dev（设计 10 试点的落地），验证了整册模式的基建；但上面两条是前提性差异，与基建成熟度无关，因此 CLI 与 Terraform 仍走 REST 式 fragments。
+- **cloud-sdk 的真值是代码 + monorepo 内 OpenAPI spec。** web-content 仓 grep `zilliz-sdk|zilliz_cloud` 零命中（2026-12-04 实测）；上游虽有整册手册草稿（`docs/website-sdk-draft.md`）与 7225 行 `docs/api-reference.md`，但都是 monorepo 内生成/手写产物，不是独立可 pin 的外部文档仓。若未来其 `docs/` 演化为独立对外文档仓并成为真值，才重新评估整册线。
+- Rust 绿地接入已于 2026-12-02 全部落 dev（设计 10 试点的落地），验证了整册模式的基建；但上面三条是前提性差异，与基建成熟度无关，因此三个云侧实例仍走 REST 式 fragments。
 
 ## 2. 总体设计：与 REST 数据面同构，按需裁剪
 
 ### 2.1 要素对照
 
-REST 数据面已投产的四件套，两条线全部复用其形态：
+REST 数据面已投产的四件套，三条线全部复用其形态：
 
-| 要素 | REST（已投产） | zilliz-cli | Terraform |
-|---|---|---|---|
-| 源真相 | OpenAPI fragments（`meta/openapi/*.json`） | 命令 fragments（`meta/commands/*.json`） | 资源 fragments（`meta/resources/*.json` + provider 页） |
-| 上游提取器 | Go AST（milvus data-plane）/ spec-file | Python Click 反射 | `terraform providers schema -json` |
-| pin / ledger / mirror / diff | `meta/upstream/` + `upstreamDiff/*` | 同构复用 | 同构复用 |
-| watchdog / refresh PR | 每日只读 + 单飞 refresh Draft PR | 同构复用 | 同构复用 |
-| 生成器 | refGen + Nunjucks | 同构简化版 | 同构简化版 |
-| 中文标题映射 | `titles.json` 反查 | **不需要**（slug 三语一致，固化进 fragment） | **不需要**（slug = 资源名） |
-| 迁移契约 | `fragment-migration.json`（legacy） | 不需要（inventory 契约） | 不需要，改 schema-parity 契约 |
+| 要素 | REST（已投产） | zilliz-cli | Terraform | cloud-sdk |
+|---|---|---|---|---|
+| 源真相 | OpenAPI fragments（`meta/openapi/*.json`） | 命令 fragments（`meta/commands/*.json`） | 资源 fragments（`meta/resources/*.json` + provider 页） | 服务 fragments（`meta/services/*.json` + client 页） |
+| 上游提取器 | Go AST（milvus data-plane）/ spec-file | Python Click 反射 | `terraform providers schema -json` | Python 反射 + AST 混合（REST 锚点） |
+| pin / ledger / mirror / diff | `meta/upstream/` + `upstreamDiff/*` | 同构复用 | 同构复用 | 同构复用 |
+| watchdog / refresh PR | 每日只读 + 单飞 refresh Draft PR | 同构复用 | 同构复用 | 同构复用 |
+| 生成器 | refGen + Nunjucks | 同构简化版 | 同构简化版 | 同构简化版 |
+| 中文标题映射 | `titles.json` 反查 | **不需要**（slug 三语一致，固化进 fragment） | **不需要**（slug = 资源名） | **不需要**（slug = 服务/方法名） |
+| 迁移契约 | `fragment-migration.json`（legacy） | 不需要（inventory 契约） | 不需要，改 schema-parity 契约 | 不需要，Global 面接 REST 交叉锚 + inventory 契约 |
+| 真值锚 | OpenAPI spec | Click 树（release pin） | provider schema | Global 面 = monorepo OpenAPI（与 REST fragments 141/141 同源）；Region/数据面 = 代码 |
 
-需要裁剪的 REST 要素：dual-target（milvus/zilliz 双轨）、plane-config、x-include-target——CLI 与 Terraform 都是单产品单轨，全部不需要。
+需要裁剪的 REST 要素：dual-target（milvus/zilliz 双轨）、plane-config、x-include-target——三个实例都是单产品单轨，全部不需要。
 
 Agent 不变量（与设计 12 一致）：Agent 只在候选 PR 阶段运行，不进 Fetch 运行时；LLM 阶段凭据隔离（`persist-credentials: false`，PAT 仅在末步交付 PR）；降级安全（提取或模型故障时输出报告退出，不阻断确定性链路）；封闭集合决策 + 确定性组装；零自动采纳，全部经人工评审合并。
 
@@ -72,19 +74,34 @@ packages/docs-tooling/src/reference/terraform/        # master，同构布局
   schemaExtract/   # pinned release 二进制 + terraform providers schema -json
   ...
 
-.github/workflows/{cli,terraform}-upstream-{drift-watchdog,refresh}.yml
+packages/docs-tooling/src/reference/cloud-sdk/        # master，同构布局
+  meta/{services/, client.json, upstream/cloud-sdk-upstream-lock.json}
+  extractor/extract_sdk_skeleton.py    # vendored 反射+AST 混合提取器
+  ...
+
+.github/workflows/{cli,terraform,cloud-sdk}-upstream-{drift-watchdog,refresh}.yml
 ```
 
-发布产物（dev，进 `candidateDerivedPaths`，由 sync 在候选提交上确定性重生成，两端禁手改）：`content/{en,zh-CN}/reference/{cli/cli,terraform}/`、`generated/{en,zh-CN}/sidebars/{cli,terraform}.sidebar.js`、`generated/*/manifests/{cli,terraform}-derivation.json`、（CLI 选三语直出时）`i18n/ja-JP/.../cli/cli/`。
+发布产物（dev，进 `candidateDerivedPaths`，由 sync 在候选提交上确定性重生成，两端禁手改）：`content/{en,zh-CN}/reference/{cli/cli,terraform,cloud-sdk}/`、`generated/{en,zh-CN}/sidebars/{cli,terraform,cloud-sdk}.sidebar.js`、`generated/*/manifests/{cli,terraform,cloud-sdk}-derivation.json`、（CLI 选三语直出时）`i18n/ja-JP/.../cli/cli/`。
+
+### 2.3 仓库形态裁决：不建独立仓、不用 submodule（2026-12-04）
+
+用户提出「新建专门仓放 cli/terraform/cloud-sdk 云侧文档源，再以 submodule 引入 zdoc」。裁决：**不采纳，fragments 留在 zdoc master（in-repo）**。依据（均为 2026-12-04 zdoc 实测）：
+
+1. **体量归因不成立**。zdoc git pack 2.12 GiB，大头是 dev 分支每日 fetch/translation 提交历史与 generated 产物 churn；REST fragments 全套实测仅 13 MB（其中 openapi meta 5.4 MB）。搬走 fragments 不减小仓库一分。
+2. **生成/契约机器深度在库**。生成器、derivation manifest（`write-provenance` 构建期强校验）、`candidateDerivedPaths` + sync 重生成、`test-matrix.json`、workflow 双件套、manual registry 全在 zdoc。拆仓后每次 fragment 改动 = 跨仓 PR + zdoc submodule 指针 bump 双提交，PR 开销翻倍；且在 master/dev 双分支模型下，submodule 指针成为新的漂移状态轴——`master-tooling-sync`、replay（retained checkpoint 重建精确状态）、CI checkout（私有 token）、本地 clone（`--recurse-submodules`）全要为此改造，收益为零。zdoc 无 `.gitmodules` 前例。
+3. **「真值在专门仓、生产在 zdoc」的形态已经存在**。cli/cloud-sdk 的上游真相本就在专门仓（私有 `zilliztech/zilliz-cloud` monorepo），terraform 真值在第三个仓（provider repo）——提取器 + pin 正是该形态的实现，不需要 submodule 牵线。fragments 是 docs 团队撰写评审的**叙述层**（含 zh/ja 三语文案），天然属于 zdoc；REST 的 38 个 fragments（带中文翻译）已在公共 zdoc in-repo 运转，即先例。
+4. **备选「fragments 放 zilliz-cloud 真值旁边」不成立**：terraform 真值在另一个仓，无法单一安放；三语叙述的评审权在 docs 团队不在 SDK 团队。
+5. **评审路由有轻量解**：CODEOWNERS 按路径路由（`reference/cli/**` / `reference/terraform/**` / `reference/cloud-sdk/**` 各自指定 reviewer），无需建仓。
 
 ## 3. zilliz-cli 实例设计
 
 ### 3.1 源真相与提取器
 
-- pin 对象：`zilliztech/zilliz-cloud` monorepo 的 `vdc/zilliz-cli` **与** `vdc/zilliz-cloud-sdk` 两个目录（`sdk_client.py` 顶层 import 私有 SDK 包，必须同时检出）。pin 锚点推荐「已发布 release 对应的 commit」而非 monorepo master，避免把未发版命令提前发布到公开文档（决策点 D2）。
+- pin 对象：`zilliztech/zilliz-cloud` monorepo 的 `vdc/zilliz-cli` **与** `vdc/zilliz-cloud-sdk` 两个目录（CLI 以 editable 共装方式依赖 SDK，CI 同款；同时检出可保持 skeleton 与 pin commit 严格对应）。pin 锚点推荐「已发布 release 对应的 commit」而非 monorepo master，避免把未发版命令提前发布到公开文档（D2，已拍板）。注意 2026-12-03 起 SDK 已改名 **`zilliz-sdk`** 并发布 PyPI（0.1.0），CLI 依赖 `zilliz-sdk>=0.1.0`；早期调研「私有未发布包」的表述以探测时点为准。
 - 提取器：vendored Python 脚本，把两个目录加入 `sys.path` 后导入 `zilliz_cli.cli.main`，**递归遍历整棵 Click 树**（含 `click.Argument`、多层子命令组，保留 `hidden` 标记供裁决），输出 `cli-upstream-skeleton.json`。上游 `generate_plugin_skills.py` 已证明该反射路径生产可用；zdoc 版本不复制其跳过逻辑（顶层单命令、三级子命令组）。
 - 已知坑：①部分条件必填写在运行期 helper 而非 `click.option(required=True)`（如 `_require_unless_body(...)`），提取器需解析 help 文本中的 `(unless --x)` 模式并辅以 AST 检查；②只装轻量运行时依赖（click / requests / rich / questionary / pyyaml / jmespath），不装 CLI 本体。
-- hidden 命令与 2.0 新组的收录边界走 `ledger.json` 显式裁决（决策点 D3）。
+- hidden 命令与 2.0 新组的收录边界走 `ledger.json` 显式裁决（D3，已拍板：默认不收 hidden）。
 
 ### 3.2 fragment 契约与生成
 
@@ -96,29 +113,29 @@ packages/docs-tooling/src/reference/terraform/        # master，同构布局
 ### 3.3 存量迁移（bootstrap）
 
 1. 以 `origin/dev`（不是 master 上的陈旧 zh 树）的三语 133 个命令页为种子，一次性脚本转出初始 fragments：保留现有精修英文描述、Admonition、示例与已译 zh / ja `x-i18n`，`filePath` 与 `slug` 100% 不变。
-2. 首次对 pinned v2.0.x 跑提取器 diff，产出「存量页参数漂移」与「v2.0 新增命令组」两份清单，分批评审合入——把「生产链切换」与「v2.0 信息架构改版」解耦为两个独立变更（决策点 D4）。
-3. `Overview.md` 维持 master 手写（决策点 D5），继续留在 `masterAuthoritativePaths` 与 registry `preservedFiles`；实施时把安装 / 快速开始节更新到 2.0（含 `zz` 别名）。
+2. 首次对 pinned v2.0.x 跑提取器 diff，产出「存量页参数漂移」与「v2.0 新增命令组」两份清单，分批评审合入——把「生产链切换」与「v2.0 信息架构改版」解耦为两个独立变更（D4，已拍板：P0–P2 保持 3 大类）。
+3. `Overview.md` 维持 master 手写（D5，已拍板），继续留在 `masterAuthoritativePaths` 与 registry `preservedFiles`；实施时把安装 / 快速开始节更新到 2.0（含 `zz` 别名）。
 
 ### 3.4 Feishu lane 下线
 
 参照两个已投产先例：node SDK（registry 直接移除 lark drive 源）与 REST（spec-generated 源豁免通用翻译）。
 
-1. `registry.ts`：`cli` 的 `sources` 替换为 spec-generated 源；移除 `english-v1.4` / `english-v1.3` / `chinese-v0.1` / `chinese-v1.3` 四个 lark 源。zh Reference 出版物必须为 `local` 的守卫需从「仅豁免 restful」扩为「豁免 spec-generated」——这也是 Terraform 要用的同一处契约改动（决策点 D7）。
-2. 工作流单元：三语直出时将 `cli` 移出翻译单元序列、加入生成单元；fetch 侧 `publish_cli_zh-CN` 对称 `publish_rest_zh-CN`。fetch 不触发翻译的现行约定不变（本项是生成而非翻译）。
+1. `registry.ts`：`cli` 的 `sources` 替换为 spec-generated 源；移除 `english-v1.4` / `english-v1.3` / `chinese-v0.1` / `chinese-v1.3` 四个 lark 源。zh Reference 出版物必须为 `local` 的守卫需从「仅豁免 restful」扩为「豁免 spec-generated」（D7，已拍板：presentation 加 `specGenerated` 字段）——这也是 Terraform 与 cloud-sdk 要用的同一处契约改动。
+2. 工作流单元：三语直出时将 `cli` 移出翻译单元序列、加入生成单元（D1，已拍板：三语直出）；fetch 侧 `publish_cli_zh-CN` 对称 `publish_rest_zh-CN`。fetch 不触发翻译的现行约定不变（本项是生成而非翻译）。
 3. 清理：`config/lark-docs.config.ts` 移除 `cliv13` / `cliv14`（重跑 `generate:lark-config`）、doc-publish-bot 的 `cliv14` 残留、`cliv14-uat-last-success.json` 快照（dev-owned，随 dev 清理）。`retiredPaths`（v0.1 / v1.3）作为防回归守卫暂留。
 4. `config/reference-retirements.json` 中 61 条 `manual: "cli"` 历史退役记录随翻译豁免一并清理（以 `translationManifest` 契约测试为准）。
 
 ### 3.5 分支所有权与测试矩阵
 
 - **master**：`packages/docs-tooling/src/reference/cli/**`、`Overview.md`（既有 masterAuthoritative 不变）、两个新 workflow。
-- **candidateDerivedPaths**：三语内容目录、双语 sidebar、三语 derivation manifest、（若三语直出）ja 输入目录；同步扩展 `regenerate-sync-candidate.js` 与 `write-provenance`（校验 `cli-derivation.json`，对齐 rest-derivation 的既有强校验）。
+- **candidateDerivedPaths**：三语内容目录、双语 sidebar、三语 derivation manifest、ja 输入目录（三语直出）；同步扩展 `regenerate-sync-candidate.js` 与 `write-provenance`（校验 `cli-derivation.json`，对齐 rest-derivation 的既有强校验）。
 - `test-matrix.json` 新增 `cli-reference-fragments`（→ `test:cli-publication-contract`）与 `cli-upstream-pipeline`（→ `test:cli-upstream` + `test:workflow-policy`）两条目，更新 `manual-registry-and-workflow-units`、`master-tooling-sync` 相关条目，并同步人读矩阵文档。
 
 ## 4. Terraform 实例设计
 
 ### 4.1 源真相与 schema-parity 契约
 
-- pin 对象：provider GitHub release（stable tag + release asset sha256）。refresh workflow 下载 pinned 二进制跑 `terraform providers schema -json` 得到资源 / 属性级真值（决策点 D9 / D10）。工具链只进 refresh / watchdog，不进 build 链（REST 的 Go 工具链先例，设计 12 的同款约束）。
+- pin 对象：provider GitHub release（stable tag + release asset sha256）。refresh workflow 下载 pinned 二进制跑 `terraform providers schema -json` 得到资源 / 属性级真值（D9 / D10，已拍板：terraform CLI 进 refresh、只追 stable）。工具链只进 refresh / watchdog，不进 build 链（REST 的 Go 工具链先例，设计 12 的同款约束）。
 - 契约：`verify-terraform-schema-parity.mjs`——fragments 集合（resources + data-sources + provider 页 + 属性清单）必须与 pinned schema 提取结果**完全一致**（多 / 少 / 类型变都 fail）。它同时承担 drift 检测与能力真值守护，替代 REST 的 fragment-migration（绿地无 legacy 迁移面）。
 - 交叉软校验：fragment 集合 ⊇ zdoc-matrix terraform 轴在该版本的存在行（matrix 是独立观测，兜住「上游 schema 有但 fragment 漏写」）。
 
@@ -130,8 +147,8 @@ packages/docs-tooling/src/reference/terraform/        # master，同构布局
 ### 4.3 落站形态
 
 - 新 manual `id: 'terraform'`（`referenceKind: 'terraform'`），路径 `content/{en,zh-CN}/reference/terraform/`（与 `reference/cli` 平级，不进 `reference/api` 子层）；en Reference 出版物须在 `content/en/reference/` 下的 registry 校验天然满足。
-- 导航：standalone 槽位是单数且被 CLI 占用（`derive/referencePresentation.ts` 的 `find(...standalone)`）；首期 terraform 进 dropdown 排 RESTful 之后（决策点 D6），如需平级露出再扩 standalone 列表 + navbar 消费端。侧栏经 `generate:reference-presentation` 自动接线，`sidebar-overrides/{en,zh-CN}/terraform.json` 留空文件。
-- zh 直出共用 3.4 第 1 条的 registry 例外扩展（决策点 D7）；ja 首期暂缓（决策点 D8），后补时走 REST 式生成输入而非翻译 lane。
+- 导航：standalone 槽位是单数且被 CLI 占用（`derive/referencePresentation.ts` 的 `find(...standalone)`）；首期 terraform 进 dropdown 排 RESTful 之后（D6，已拍板），如需平级露出再扩 standalone 列表 + navbar 消费端。侧栏经 `generate:reference-presentation` 自动接线，`sidebar-overrides/{en,zh-CN}/terraform.json` 留空文件。
+- zh 直出共用 3.4 第 1 条的 registry 例外扩展；ja 首期暂缓（D8，已拍板），后补时走 REST 式生成输入而非翻译 lane。
 - 现有教程页不动；terraform landing 反向内链教程页；nginx 既有 301（`/docs/bootstrap-infrastructure-terraform → /docs/byoc/terraform-provider` 等）不受影响。
 - BYOC 类 resource（`byoc_project` 等 5+ 个）在分区内成组，单站发布（generatorTarget `zilliz`），不复制到 `zilliz.paas` 站。
 - landing 不设 `masterAuthoritativePaths` 例外：沿用 rust 决策「绿地从第一天起零例外」，避免 SDK landing 曾出现的 master / zh 割裂。
@@ -144,62 +161,111 @@ packages/docs-tooling/src/reference/terraform/        # master，同构布局
 - BYOC 类 resource 在 UAT3 的可测性存疑，首期标注「不可验证」，以 schema 比对 + upstream examples 取证。
 - L1 / L2 进 refresh PR 评审清单（新增 / 变更 resource 时触发），不进 Fetch 运行时。
 
-## 5. 实施顺序：CLI 先行
+## 5. cloud-sdk 实例设计（`zilliz-sdk`，Python，第三云侧参考）
 
-| 分期 | zilliz-cli | Terraform |
-|---|---|---|
-| **P0 源真相 + 骨架 + 影子验证** | 契约 schema / 生成器 / derivation + dev 三语 bootstrap + 临时目录 diff 审计（133 slug 零变化、无断链） | lock（pin v0.6.46）+ 42 fragment 骨架 + tfGen + registry 接线 + parity 契约 |
-| **P1 提取器 + pin + watchdog（只读）** | Click 提取器 + 只读 watchdog + cliv14 vs v2.0.x 差距清单 | schema 提取步骤 + 只读 release watchdog |
-| **P2 生产切换** | registry 切源 + candidateDerivedPaths + lane 下线 + 翻译豁免 | refresh workflow + sync 重生成接线（复用 CLI 落地件） |
-| **P3 自动刷新 + 内容补齐** | refresh PR + v2.0 新命令分批补齐 + IA 改版（配 301） | UAT3 冒烟 + L1 / L2 阶梯进评审清单 + matrix 交叉校验 |
+依据 2026-12-04 探测（原文见证据节）。**结论：REST 式 fragments 架构成立，且是三实例中真值机械化程度最高的一个**——控制面 client 本身就是从 monorepo OpenAPI spec 确定性生成的代码（`tools/generate_control.py`），其 Global 面 141 个操作与 zdoc 现有 REST fragments **path+method 级完全同源（141/141 交集实测）**；上游还自带生产级 reflection+AST 文档生成器（`tools/generate_docs.py` → 7225 行 `docs/api-reference.md`），zdoc 提取器直接借鉴其同款组合。
 
-CLI 先行的理由：①紧迫性——现网已在发布 v1.4 过期命令面；②有 134 页存量做 bootstrap 端到端验证；③P2 落地的 registry 例外、candidateDerivedPaths、sync 重生成、workflow 双件套由 Terraform 直接复用。两线共用同一套 `test-matrix` / `master-tooling-sync` 契约扩展模式。每期闸门：`pnpm test:for-change -- --base origin/master --head HEAD` 全并集 + 对应 `test:*-publication-contract` + `test:workflow-policy` + `check:localization-input-inventory` + 双站 build；P2 另跑 `test:replay:all` 与受控 `publish=false` replay。
+### 5.1 包名与发布形态（2026-12-04 实测）
 
-## 6. 出错时
+- 私有 monorepo `zilliztech/zilliz-cloud` 的 `vdc/zilliz-cloud-sdk/`（目录名未改）；包名 **`zilliz-sdk`** / import **`zilliz_sdk`**（2026-12-03 由 `zilliz-cloud`/`zilliz_cloud` 改名）；PyPI **0.1.0**（2026-12-03T10:23:51Z 上传，Alpha，依赖仅 `requests>=2.31.0`，重依赖全走 extras 懒加载）。
+- **独立发版**：手动 `workflow_dispatch`（`release=true` 且仅 master，fail-closed 校验），**无 git tag**。节奏极高频：12-01 以来 41 个 commit。CLI 依赖 `zilliz-sdk>=0.1.0`。
+- 边界：`zilliz-sdk`（Zilliz Cloud 控制面 + 数据面 SDK，`ZillizCloudClient`）≠ `pymilvus`（Milvus SDK，`MilvusClient`）；唯一交点是 `zilliz-sdk[milvus]` extra 封装 `pymilvus.MilvusClient`。设计 10 / 12 中的「Python SDK」均指 pymilvus/web-content 生态，与本实例无关。
+
+### 5.2 真值面与真值一致性原则
+
+- 组织形态：单一大 client + 约 25 个子 client（Global 面 22 组 141 操作、Region 面 5 组 73 操作、数据面 volumes / models / milvus.rest / spark / ray）；全包 74 类 / 524 公有方法，生成面 241 个。
+- **真值一致性原则（Global 面）**：SDK Global 操作 = monorepo `vdc/global/cloud-control-api/openapi.yaml` 的生成产物，而该 spec 与 zdoc 云侧 REST fragments 同源——同一操作在 SDK 页与 REST 参考页都出现时，**以 REST fragments 为准**。落地：SDK fragment 机械携带 `rest_anchor`（对应 REST fragment + method/path），页面间交叉链接；参数级 `rest_query` 映射与 REST fragment 参数表互校（可进 parity 契约）。Region 面（notebooks / pipelines 等 73 操作）在 zdoc REST 参考中零覆盖，属绿地（CD2 待拍板）；数据面为手写代码，代码即真值。
+
+### 5.3 提取器与 fragment 契约
+
+- 提取路径：**反射 + AST 混合**（上游 `generate_docs.py` 同款，实测可行：干净 venv 仅装 `requests`，`import zilliz_sdk` 0.30 秒无副作用；纯反射枚举 241 个生成面方法）。反射拿签名 / docstring / 默认值真值；AST 拿 `_call("global", "GET", "/v2/clusters", ...)` 常量实参（HTTP method + path）与 `@with_pagination` 的 PaginationSpec 字面量。不推荐 mypy stubgen（丢 docstring / 锚点 / 装饰器元数据，且包无 py.typed）。
+- skeleton JSON：`source`（repo/path/commit/package/version）→ `client`（class / constructor）→ `services[]`（key / plane / client_class / module / generated / rest_anchor）→ `methods[]`（name / signature / http / params / pagination / iter_variant / returns / docstring）。
+- fragment schema 在 CLI 基础上的新字段：`plane`（global / region / data）、`client_class`、`http{method, path}`、`pagination`、`iter_variant`、`returns`、extras 门控（`[milvus]` / `[spark]` / `[ray]`）。
+- **页面组织：按服务 client 分页，约 45–50 页**（Global 22 + Region 5 + 数据面约 14 + 横切约 5）；方法做页内锚点，不按方法分页（500+ 页不可维护）。
+- 叙述种子：pinned `docs/api-reference.md`（英文，上游确定性生成）+ `docs/website-sdk-draft.md` + `examples/` notebook；Global 面 zh 术语可直接复用 REST fragment 既有 `x-i18n`。与上游 api-reference.md 的关系：zdoc 生成器**独立**，以其为叙述种子 + parity 互校，不做 fork（CD4）。
+
+### 5.4 pin、协同与落站
+
+- pin 锚：「PyPI 版本优先、commit 兜底」——SDK 文档面以已发布 `zilliz-sdk==X.Y.Z` 对应 commit 为锚（与 D2 同逻辑：不提前暴露未发版面）。发布无 tag，release→commit 映射待解（CD1）。
+- harness 共用：CLI 的 sparse-checkout / pin / venv harness 直接扩一个 `sdk-upstream` 提取器目标；P1 先影子运行（只读 skeleton diff，零页面切换），立即获得漂移数据。
+- 落站：新 manual `id: 'cloud-sdk'`（`referenceKind: 'cloud-sdk'`），路径 `content/{en,zh-CN}/reference/cloud-sdk/`；导航进 dropdown（同 D6 逻辑，standalone 槽位仍被 CLI 占用）；zh 直出共用 `specGenerated` 例外；ja 暂缓（同 D8）。
+- zdoc-matrix 现无 cloud-sdk 源（实测），需新增（建议 `cloud_sdk_python`），可做 fragment ⊇ matrix 交叉软校验（同 terraform）。
+
+## 6. 实施顺序：CLI 先行，cloud-sdk 搭车
+
+| 分期 | zilliz-cli | Terraform | cloud-sdk |
+|---|---|---|---|
+| **P0 源真相 + 骨架 + 影子验证** | 契约 schema / 生成器 / derivation + dev 三语 bootstrap + 临时目录 diff 审计（133 slug 零变化、无断链） | lock（pin v0.6.46）+ 42 fragment 骨架 + tfGen + registry 接线 + parity 契约 | **已完成**（本篇增补即 P0）；CD1–CD4 拍板后启动 |
+| **P1 提取器 + pin + watchdog（只读）** | Click 提取器 + 只读 watchdog + cliv14 vs v2.0.x 差距清单 | schema 提取步骤 + 只读 release watchdog | **搭 CLI 便车**：harness 扩 `sdk-upstream` 目标，影子 skeleton diff（零页面切换） |
+| **P2 生产切换** | registry 切源 + candidateDerivedPaths + lane 下线 + 翻译豁免 | refresh workflow + sync 重生成接线（复用 CLI 落地件） | 半独立：fragment 契约 + 生成器 + registry 接线独立做（Global 面接 REST 交叉锚；Region 面绿地无存量迁移） |
+| **P3 自动刷新 + 内容补齐** | refresh PR + v2.0 新命令分批补齐 + IA 改版（配 301） | UAT3 冒烟 + L1 / L2 阶梯进评审清单 + matrix 交叉校验 | refresh PR + Region / 数据面叙述补齐 + matrix 新源投喂 |
+
+CLI 先行的理由：①紧迫性——现网已在发布 v1.4 过期命令面；②有 134 页存量做 bootstrap 端到端验证；③P2 落地的 registry `specGenerated` 例外、candidateDerivedPaths、sync 重生成、workflow 双件套由 Terraform 与 cloud-sdk 直接复用。每期闸门：`pnpm test:for-change -- --base origin/master --head HEAD` 全并集 + 对应 `test:*-publication-contract` + `test:workflow-policy` + `check:localization-input-inventory` + 双站 build；P2 另跑 `test:replay:all` 与受控 `publish=false` replay。
+
+## 7. 出错时
 
 | 情形 | 行为 |
 |---|---|
-| schema-parity 不一致（tf） | fail-closed，refresh PR 不产出；watchdog 报告差异 |
-| 提取器依赖缺失（cli：`zilliz-cloud-sdk` 未同检 / 依赖装不上） | 提取失败即 fail-closed，不产出 skeleton；watchdog 降级为只读报告 + 通知 |
+| schema-parity 不一致（tf）；Global 面 REST 锚点失配（cloud-sdk） | fail-closed，refresh PR 不产出；watchdog 报告差异 |
+| 提取器依赖缺失（cli：SDK 目录未同检；cloud-sdk：import 失败） | 提取失败即 fail-closed，不产出 skeleton；watchdog 降级为只读报告 + 通知 |
 | fragment `x-i18n` 三语不完整 | 生成前校验 fail-closed（refresh PR 合入 master 前即要求），sync 双站构建不受阻 |
 | slug 冲突 / 孤儿页 | inventory 契约 fail-closed |
 | pin 升级后 skeleton 与 fragments 冲突 | mirror 合并保护：结构变化确定性覆盖，已有人工叙述与 `x-i18n` 自动保留，仅新增节点进 agent 补写清单 |
+| 上游重构导致提取器失效（`_call` 签名变更 / Click 用法变化） | hermetic fixture 单测捕获；失效时 fail-closed 不误发 |
 
-## 7. 设计理由
+## 8. 设计理由
 
-- **为什么参考 REST 而不是设计 10 的整册模式**：判据是「上游真相是否是一个可 pin 的文档仓」。CLI 的真相是代码，Terraform 的真值是 schema，两者都需要「提取器产出结构骨架 + in-repo 承载叙述」的分工——这正是 REST 数据面已验证的形态。
-- **为什么砍掉 titles.json**：REST 的 titles 反查是动态 slugify 的补偿机制；CLI / Terraform 的 slug 由命令名 / 资源名天然稳定，固化进 fragment + inventory 契约更简单，且消除一类构建故障。
-- **为什么 CLI 先行**：见第 5 节。
+- **为什么参考 REST 而不是设计 10 的整册模式**：判据是「上游真相是否是一个可 pin 的文档仓」。CLI 的真相是代码，Terraform 的真值是 schema，cloud-sdk 是代码 + monorepo 内 spec——都需要「提取器产出结构骨架 + in-repo 承载叙述」的分工，这正是 REST 数据面已验证的形态。
+- **为什么不建独立仓 / submodule**：见 2.3（体量归因、契约机器在库、真值专门仓已存在、叙述层归属、CODEOWNERS 路由）。
+- **为什么砍掉 titles.json**：REST 的 titles 反查是动态 slugify 的补偿机制；三个实例的 slug 由命令名 / 资源名 / 服务名天然稳定，固化进 fragment + inventory 契约更简单，且消除一类构建故障。
+- **为什么 cloud-sdk 生成器独立于上游 `api-reference.md`**：上游文档是 pinned 生成产物（无三语、无叙述深度、形态不合站内参考页），作为叙述种子 + parity 互校对象，而非 fork 源——保持 zdoc 侧对页面形态与三语的完全所有权（CD4 同款结论）。
+- **为什么 CLI 先行**：见第 6 节。
 - **为什么 Terraform landing 零例外**：沿用 rust 决策（绿地无 master 例外）；CLI 的 `Overview.md` 是既有事实，保持不变，不回改已投产契约。
 
-## 8. 待拍板决策点
+## 9. 决策点
 
-| # | 线 | 决策 | 推荐 |
+### 9.1 已拍板（2026-12-04，全部按推荐采纳）
+
+| # | 线 | 决策 | 决定 |
 |---|---|---|---|
-| D1 | cli | 三语直出（`x-i18n`）vs 仅 en 直出 + zh / ja 走翻译链 | 三语直出（体量小、零翻译排队；slug 三语一致已证实） |
-| D2 | cli | pin 锚点：release 对应 commit vs monorepo master | release（避免提前暴露未发版命令；master 变动以 info 级提示） |
-| D3 | cli | hidden 命令与 2.0 新组（AI & Compute / Local Development）收录边界 | 默认不收 hidden，ledger 显式记账；新组按 GA / Preview 阶梯开放 |
-| D4 | cli | 侧栏 IA：现有 3 大类 vs 2.0 的 6 大组 | P0–P2 保持 3 类零迁移；P3 改版配 301 |
-| D5 | cli | `Overview.md` 手写 vs 生成 | 保留手写（维持 masterAuthoritativePaths），更新安装节到 2.0 |
-| D6 | tf | 导航位：dropdown vs 扩多 standalone 与 CLI 平级 | dropdown（改动最小） |
-| D7 | 两线共用 | registry zh 例外机制：referenceKind 白名单 vs presentation 加 `specGenerated` 字段 | `specGenerated` 字段（语义清晰，一次改动两线受益） |
-| D8 | tf | ja 时点 | 首期暂缓；后补走 REST 式生成输入 |
-| D9 | tf | schema 提取环境：refresh workflow 装 terraform CLI vs 解析 upstream docs | terraform CLI（真值权威；工具链不进 build 链） |
-| D10 | tf | 版本策略：stable vs rc | stable（rc 只在 watchdog 报告） |
+| D1 | cli | 三语直出（`x-i18n`）vs 仅 en 直出 + zh / ja 走翻译链 | **三语直出** |
+| D2 | cli | pin 锚点：release 对应 commit vs monorepo master | **release 对应 commit**（master 变动以 info 级提示） |
+| D3 | cli | hidden 命令与 2.0 新组收录边界 | **默认不收 hidden**，ledger 显式记账；新组按 GA / Preview 阶梯开放 |
+| D4 | cli | 侧栏 IA：现有 3 大类 vs 2.0 的 6 大组 | **P0–P2 保持 3 类零迁移**；P3 改版配 301 |
+| D5 | cli | `Overview.md` 手写 vs 生成 | **保留手写**（维持 masterAuthoritativePaths），更新安装节到 2.0 |
+| D6 | tf | 导航位：dropdown vs 扩多 standalone 与 CLI 平级 | **dropdown**（首期排 RESTful 之后） |
+| D7 | 共用 | registry zh 例外机制 | **presentation 加 `specGenerated` 字段**（一次改动三实例受益） |
+| D8 | tf / sdk | ja 时点 | **首期暂缓**；后补走 REST 式生成输入 |
+| D9 | tf | schema 提取环境 | **refresh workflow 装 terraform CLI**（工具链不进 build 链） |
+| D10 | tf | 版本策略 | **stable**（rc 只在 watchdog 报告） |
+| D11 | 全局 | 仓库形态：独立仓 + submodule vs in-repo | **in-repo（zdoc master）**，见 2.3 |
 
-## 9. 风险与缓解
+### 9.2 待拍板（cloud-sdk 引入带来的新增点）
+
+| # | 决策 | 推荐 |
+|---|---|---|
+| CD1 | SDK 发布无 git tag，release→commit 映射怎么取 | workflow run API 反查起步；同时推动上游为 SDK release 打 tag（一次性沟通成本，长期消除映射不确定） |
+| CD2 | Region 面（73 操作，zdoc REST 零覆盖）：同步扩 zdoc REST fragments（把 region spec 纳入 REST 参考面）还是只做 SDK 页内真值 | 先只做 SDK 页内真值（SDK fragment 自带 monorepo region spec 锚），REST Region 面等需求出现再立项——避免为 SDK 文档线反向扩 REST 契约面 |
+| CD3 | 数据面 extras 门控（`[milvus]` / `[spark]` / `[ray]`）是否全量进参考 | 按默认安装面（`pip install zilliz-sdk`）先收 Global + Region + 数据面基础方法；extras 门控面在页内打标，暂不独立成页 |
+| CD4 | 与上游 `docs/api-reference.md` 的关系：fork 还是引用 | zdoc 生成器独立；以其为叙述种子 + parity 互校对象，不做 fork |
+
+## 10. 风险与缓解
 
 | 风险 | 缓解 |
 |---|---|
 | CLI 2.0 命令面与 v1.4 文档差异大，一次合入不可审 | bootstrap 与 v2.0 改版解耦（3.3）；新命令分批评审 |
-| 提取器随上游重构失效（Click 用法变化） | vendored 提取器 + hermetic fixture 单测；失效时 fail-closed 不误发 |
+| 提取器随上游重构失效（Click 用法 / `_call` 签名变化） | vendored 提取器 + hermetic fixture 单测；失效时 fail-closed 不误发 |
 | 三语直出使 `build:en`（含 ja provenance）与 `build:zh-CN` 强耦合 | `x-i18n` 完整性在 master 合入前 fail-closed；sync 候选统一重生成三语并跑双站 build |
 | UAT3 与 provider client 兼容性未证 | P3 冒烟（L0 data source 探针）先行裁决；不兼容则 L1 / L2 降级为 schema 取证 |
-| 上游高频迭代（cli 两天 8+ commits） | pin 只锚 release；watchdog 区分「未发版 master 变动（info）」与「已发版漂移（action）」 |
-| 行号与现状漂移 | 行号引用以 2026-12-01 调研为准，实施前按当时 master 重验 |
+| 上游高频迭代（cli 两天 8+ commits；sdk 四天 41 commits） | pin 只锚 release；watchdog 区分「未发版 master 变动（info）」与「已发版漂移（action）」 |
+| SDK 发布无 tag，release→commit 映射不确定 | CD1：workflow run API 反查 + 推动上游打 tag；映射落地前 skeleton 标注「推断锚」 |
+| 行号与现状漂移 | 行号引用以调研日为准，实施前按当时 master 重验 |
 
-## 10. 证据与相关设计
+## 11. 证据与相关设计
 
-- 调研原文（逐字存档，2026-12-01）：[research/evidence/cli-terraform-reference/2026-12-01-zilliz-cli-research.md](../../research/evidence/cli-terraform-reference/2026-12-01-zilliz-cli-research.md)、[research/evidence/cli-terraform-reference/2026-12-01-terraform-research.md](../../research/evidence/cli-terraform-reference/2026-12-01-terraform-research.md)。
-- 相关设计：[10 SDK Reference](./10-sdk-reference.md)（shared-docs 整册模式及其适用前提）、[12 全 SDK 共用的云侧内容提案 Agent](./12-sdk-cloud-content-agent.md)（Agent 不变量：单飞、降级安全、封闭决策、零自动采纳）、[11 中文 Guides 翻译与发布](./11-zh-cn-translation-pipeline.md)（cli 若不选三语直出时的翻译链参照）。
+- 调研与探测原文（逐字存档）：
+  - [research/evidence/cli-terraform-reference/2026-12-01-zilliz-cli-research.md](../../research/evidence/cli-terraform-reference/2026-12-01-zilliz-cli-research.md)
+  - [research/evidence/cli-terraform-reference/2026-12-01-terraform-research.md](../../research/evidence/cli-terraform-reference/2026-12-01-terraform-research.md)
+  - [research/evidence/cloud-sdk-reference/2026-12-04-cloud-sdk-probe.md](../../research/evidence/cloud-sdk-reference/2026-12-04-cloud-sdk-probe.md)
+- 相关设计：[10 SDK Reference](./10-sdk-reference.md)（shared-docs 整册模式及其适用前提；其「Python」指 pymilvus 生态，与本文 cloud-sdk 无关）、[12 全 SDK 共用的云侧内容提案 Agent](./12-sdk-cloud-content-agent.md)（Agent 不变量：单飞、降级安全、封闭决策、零自动采纳）、[11 中文 Guides 翻译与发布](./11-zh-cn-translation-pipeline.md)（翻译链参照）。
 - zdoc 侧投产参照：`rest-upstream-refresh.yml` / `rest-upstream-drift-watchdog.yml` / `packages/docs-tooling/src/reference/rest/`。
