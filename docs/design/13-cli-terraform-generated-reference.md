@@ -168,7 +168,7 @@ packages/docs-tooling/src/reference/cloud-sdk/        # master，同构布局
 ### 5.1 包名与发布形态（2026-12-04 实测）
 
 - 私有 monorepo `zilliztech/zilliz-cloud` 的 `vdc/zilliz-cloud-sdk/`（目录名未改）；包名 **`zilliz-sdk`** / import **`zilliz_sdk`**（2026-12-03 由 `zilliz-cloud`/`zilliz_cloud` 改名）；PyPI **0.1.0**（2026-12-03T10:23:51Z 上传，Alpha，依赖仅 `requests>=2.31.0`，重依赖全走 extras 懒加载）。
-- **独立发版**：手动 `workflow_dispatch`（`release=true` 且仅 master，fail-closed 校验），发布不带 git tag（CD1 已裁决推动上游补打；截至本更新落稿暂未见 sdk tag 落地）。节奏极高频：12-01 以来 41 个 commit。CLI 依赖 `zilliz-sdk>=0.1.0`。
+- **独立发版**：手动 `workflow_dispatch`（`release=true` 且仅 master，fail-closed 校验），当前发布不带 git tag。节奏极高频：12-01 以来 41 个 commit。CLI 依赖 `zilliz-sdk>=0.1.0`。**CD1 进展（2026-12-04）：开发确认 SDK 发版流程将与 CLI 看齐（CLI 发版带 release tag），对齐上线前以 workflow run API 反查过渡。**
 - 边界：`zilliz-sdk`（Zilliz Cloud 控制面 + 数据面 SDK，`ZillizCloudClient`）≠ `pymilvus`（Milvus SDK，`MilvusClient`）；唯一交点是 `zilliz-sdk[milvus]` extra 封装 `pymilvus.MilvusClient`。设计 10 / 12 中的「Python SDK」均指 pymilvus/web-content 生态，与本实例无关。
 
 ### 5.2 真值面与真值一致性原则
@@ -187,7 +187,7 @@ packages/docs-tooling/src/reference/cloud-sdk/        # master，同构布局
 
 ### 5.4 pin、协同与落站
 
-- pin 锚：「release 版本优先、commit 兜底」——SDK 文档面以已发布 `zilliz-sdk==X.Y.Z` 对应 commit 为锚（与 D2 同逻辑：不提前暴露未发版面）。release→commit 映射（CD1 已拍板）：**上游已推进为 SDK release 打 git tag**，tag 落地后以 tag 为一等锚；落地前过渡用 workflow run API 反查 release run 的 commit SHA，skeleton 标注「推断锚」。
+- pin 锚：「release 版本优先、commit 兜底」——SDK 文档面以已发布 `zilliz-sdk==X.Y.Z` 对应 commit 为锚（与 D2 同逻辑：不提前暴露未发版面）。release→commit 映射（CD1 定案，2026-12-04 开发确认）：**SDK 发版流程将与 CLI 看齐（带 release tag），对齐上线后一律按 release 确定版本**；对齐落地前过渡用 workflow run API 反查 release run 的 commit SHA，skeleton 标注「推断锚」。
 - harness 共用：CLI 的 sparse-checkout / pin / venv harness 直接扩一个 `sdk-upstream` 提取器目标；P1 先影子运行（只读 skeleton diff，零页面切换），立即获得漂移数据。
 - 落站：新 manual `id: 'cloud-sdk'`（`referenceKind: 'cloud-sdk'`），路径 `content/{en,zh-CN}/reference/cloud-sdk/`；导航进 dropdown（同 D6 逻辑，standalone 槽位仍被 CLI 占用）；zh 直出共用 `specGenerated` 例外；ja 暂缓（同 D8）。
 - zdoc-matrix 现无 cloud-sdk 源（实测），需新增（建议 `cloud_sdk_python`），可做 fragment ⊇ matrix 交叉软校验（同 terraform）。
@@ -245,7 +245,7 @@ CLI 先行的理由：①紧迫性——现网已在发布 v1.4 过期命令面�
 
 | # | 决策 | 决定 |
 |---|---|---|
-| CD1 | SDK 发布无 git tag，release→commit 映射怎么取 | **推动上游为 release 打 tag（已推进，落地前过渡用 workflow run API 反查）**；tag 落地后以 tag 为一等锚 |
+| CD1 | SDK 发布无 git tag，release→commit 映射怎么取 | **开发确认发版流程将与 CLI 看齐（带 release tag）：上线后一律按 release 确定版本；对齐落地前过渡用 workflow run API 反查，skeleton 标注「推断锚」** |
 | CD2 | Region 面（73 操作，zdoc REST 零覆盖）真值归属 | **SDK 页即真值**（fragment 锚 monorepo region spec），REST 参考面不反向扩；将来出现 Region REST 文档需求再立项 |
 | CD3 | 数据面 extras 门控（`[milvus]` / `[spark]` / `[ray]`）收录边界 | **按默认安装面收录；extras 门控入口系其它工具的包装入口（用户补充裁决），文档外链被包装工具官方文档（pymilvus / Apache Spark / Ray），不自行撰写包装内容、不独立成页** |
 | CD4 | 与上游 `docs/api-reference.md` 的关系 | **生成器独立**；以其为叙述种子 + parity 互校对象，不做 fork |
@@ -259,7 +259,7 @@ CLI 先行的理由：①紧迫性——现网已在发布 v1.4 过期命令面�
 | 三语直出使 `build:en`（含 ja provenance）与 `build:zh-CN` 强耦合 | `x-i18n` 完整性在 master 合入前 fail-closed；sync 候选统一重生成三语并跑双站 build |
 | UAT3 与 provider client 兼容性未证 | P3 冒烟（L0 data source 探针）先行裁决；不兼容则 L1 / L2 降级为 schema 取证 |
 | 上游高频迭代（cli 两天 8+ commits；sdk 四天 41 commits） | pin 只锚 release；watchdog 区分「未发版 master 变动（info）」与「已发版漂移（action）」 |
-| SDK 发布无 tag，release→commit 映射不确定 | CD1 已拍板：上游打 tag 推进中，落地前过渡用 workflow run API 反查；skeleton 标注「推断锚」 |
+| SDK 发版流程与 CLI 对齐上线前，release→commit 映射靠推断 | 过渡用 workflow run API 反查，skeleton 标注「推断锚」；对齐上线后按 release tag 钉版本，映射不确定性归零 |
 | 行号与现状漂移 | 行号引用以调研日为准，实施前按当时 master 重验 |
 
 ## 11. 证据与相关设计
