@@ -96,6 +96,7 @@ packages/docs-tooling/src/lark/                                # 认得 Docs 指
 | 09 | [错误目录](./09-error-catalog.md) | 统一的错误码、提示与应改的文件 | 各场景的“出错时” | Phase 1a 起 |
 | 10 | [SDK Reference：从 web-content 生成（Rust 试点）](./10-sdk-reference.md) | 手册配置、整本手册的生成与 lock、Cloud 差异、接入 Fetch 与上线；草稿，待与文档负责人确认 | [SDK Reference 产品需求](../prd/sdk-reference.md)（草稿） | 待定 |
 | 11 | [中文 Guides 翻译与发布](./11-zh-cn-translation-pipeline.md) | 人审门禁、英文基线、增量翻译、通道提升与逐页切流 | 中文 Guides 迁移与维护 | 试点设计 |
+| 13 | [CLI 与 Terraform 参考文档的 Agent 生产](./13-cli-terraform-generated-reference.md) | REST 式 fragments 怎样复用于 zilliz-cli（飞书迁移）与 Terraform Provider（绿地）：源真相、提取器、生成器、存量迁移与上游刷新 | 独立提案（不对应 Phase 1 场景） | 待拍板 |
 
 ## 每篇的结构
 
