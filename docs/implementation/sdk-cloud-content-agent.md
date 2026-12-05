@@ -478,7 +478,7 @@ Editing this pull request body does nothing: the executor reads comments only.
 - **验证命令**：
   - `pnpm test:for-change -- --base origin/master --head HEAD`
   - `node --test` 词表单测（schema 校验 + 每条 `negative_samples` 断言不命中）、审计脚本测试
-  - `node scripts/docs-workflow/shared-docs-cloud-param-audit.js --group node`（四张表；`Client/session.md` 出现在"云页候选"；同时产出 `cloud-param-lexicon-proposals.json`）
+  - `node scripts/docs-workflow/shared-docs-cloud-param-audit.js --group node --source-repo <SDK> --upstream-repo <docs>`（四张表；`Client/session.md` 出现在"云页候选 — 上游已存在页"；CA-WP10 起 `--upstream-repo` 决定候选是上游页还是云专页，缺证据时只报 `unknown`；同时产出 `cloud-param-lexicon-proposals.json`）
   - `pnpm typecheck && pnpm test:workflow-matrix && git diff --check`
   - 单测须覆盖：六种拼写归一（含 `clusterid`）、负例不命中、T0/T1/T2 与报告字段、锚点缺失 fail-closed、每页只带命中 hunk、T1 提案只写 artifact 不改 YAML。
 
