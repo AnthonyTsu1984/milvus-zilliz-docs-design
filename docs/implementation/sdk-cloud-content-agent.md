@@ -367,6 +367,19 @@ Editing this pull request body does nothing: the executor reads comments only.
   8. **报告模式的快照必须带正文**，否则执行器没有 `proposed_content` 可落盘。暂存模式不写 `proposed_content`（正文已在 PR diff 里，靠 `content_sha256` 校验）；报告模式把正文写进快照，总大小按 lane 现有单次预算封顶，超限 fail-closed。模板由 lane 从快照渲染（不是静态文本），body 里预填 `accept`、advisory 单独一节。
   9. **幂等键补全**：确认评论与提交信息记录 `comment_id + proposals_sha256 + pr_head`；`pr_head` 已变（有人在提案后推了新提交）时整条命令拒绝并回报新模板，绝不把决定套到不同内容上。
 
+- **全局评审后并入 WP7 的缺口（12-05，跨包视角，全部随 WP7 实现）**：对一个完整生命周期做走查后发现以下洞，均已判断为 WP7 范围内可闭合：
+  1. **`defer` 会永久丢改动（P0）**：暂存模式 `defer` = 回退字节，而合并 PR 同时推进 pin/lock；源区间被消费后下一轮 diff 为空，`defer` 与 `reject` 实际同义，与"下一轮重新提案"矛盾。修法（ledger 驱动、与 watcher 粒度无关）：账本记录 `{page, target_file, kind, mode, base_pin, head_pin}`；两个 lane（本来就要为 `reject` 读账本）把被 `defer` 的页当作"常驻候选"——WP6 用记录的 `base_pin..head_pin` 只对这些页重新归因（WP9 的 per-page 归因使其成为一次有界的二次抽取），WP2 重读记录的 `from..to` 上游 diff；下次 `accept`/`reject` 时清除该条。仅 v2 page-centric 配置（一个 watcher 只绑一页）可以把"回滚该 watcher 的 pin"作为快速路径。
+  2. **新页正文不持久（P0）**：WP6/WP3 从不写新页字节，正文只存在于 30 天 artifact；修订 8 的"暂存模式正文已在 PR diff 里"对新页不成立。修法：快照在**两种模式**下都必须为 `new_page: true` 的条目携带 `proposed_content`（快照随 PR 落盘，天然持久）。
+  3. **执行器缺同仓校验（P1）**：fork 可以起一个 lane 形状的分支名，把 fork 控制的快照送进执行器。加谓词：`pull_request.head.repo.full_name == github.repository`，否则整条拒绝。
+  4. **`reject` 抑制键要写死（P1）**：正文类条目 = `page + kind + target_file`（只按 page 会让一次拒绝永久封死整页）；advisory = `page + kind`。
+  5. **两个 lane 共写一份账本会冲突（P1）**：manual lane 与 cloud-pages lane 可以同时对同组持有 PR，同基址写同一个 `cloud-proposals-adjudication.json` 必冲突。修法：按模式分文件（`cloud-proposals-adjudication.json` / `cloud-pages-adjudication.json`），裁决条目 mode-namespaced、append-only。
+  6. **"关 PR 重试"路径当前会死（P1）**：确定性分支名复用已关闭 PR 的分支，下一次 push 必然 non-fast-forward。交付步在没有对应 open PR 时应先用 PAT 删除远端旧分支再推一次；单飞闸也要把"陈旧已关分支"报成可操作的提示，而不是每日红。
+  7. **未提案的页在 PR body 里不可见（P1）**：`unit_too_large` / `no_body` / `filename_unusable` 页没有 item，PR body 与快照都不提，只有 artifact 知道，而 pin 会随兄弟页一起推进。修法：PR body 与快照 advisory 增加"本页未提案"一节（来自报告 `pages[].gate.status`），并明确它们**不计入**"未复核"的算术。
+  8. **整页重写缺保真信号（P2）**：暂存报告与快照给出每页的 heading 集合增量与字节增量（复用 `collectHeadings`），heading 减少的页在确认评论里显式标黄，供人判断是否语义丢段。
+  9. **`no_hunks` 与审计候选的边界**：`no_hunks` 页不是提案（不计未复核）；审计"云页候选"只在人工审计脚本里，不进回复块——这两条已在修订 7 写明，这里再作为验收点。
+
+- **归入后续 WP10（不进 WP7，避免扰动其依赖的 lane）**：① 逐页串行模型调用 × 45 分钟 job 上限可能形成"每日跑、每日不交付"的循环 → 有界并发（3–4）/超时与部分交付；② 无人裁决的悬挂 PR 提醒、manual lane 的 degraded 摘要行；③ 把 WP9 的只读审计（云页候选表）接进 lane 的 artifact/PR body。
+
 - **验证命令**：
   - `pnpm test:for-change -- .github/workflows/shared-docs-proposals-adjudicate.yml scripts/docs-workflow/shared-docs-adjudicate-proposals.js`
   - `pnpm test:workflow-policy && pnpm test:workflow-matrix`
