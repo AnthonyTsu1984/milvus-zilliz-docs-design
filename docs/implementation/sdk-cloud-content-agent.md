@@ -79,6 +79,7 @@ CA-WP9 是对 **CA-WP4/WP5/WP6 归因模型的升级**：现行 watcher 以文�
 | **CA-WP7** | PR 回复驱动的提案裁决（部分/全部同意 → 确定性落盘 + channel 登记） | CA-WP3, CA-WP5, CA-WP6 | `zdoc` PR（工作流 + 裁决执行器 + 契约测试） | 中（2 天） |
 | **CA-WP8** | 模型写作沙箱：写作走指定目录 + 有界修复回路 + 上下文按文件装载 | CA-WP2, CA-WP5 | `zdoc` PR（共享 helper + 两条 lane 改造 + 单测） | 中（2 天） |
 | **CA-WP9** | 云专有参数词表 + 启发式归因（scope/binding 分离、语义锚点、T0/T1/T2、页面清点） | CA-WP4, CA-WP5, CA-WP6；与 CA-WP8 顺序合并 | `zdoc` PR（9a 只读审计 / 9b 适配器 / 9c node 迁移；core + adapter + 脚本 + 单测） | 中（2–3 天） |
+| **CA-WP10** | 提案 lane 的收尾闭环：有界并发 + 墙钟预算（部分交付）、悬挂 PR 提醒与 manual lane 的 degraded 摘要、审计四表接进 lane 的 artifact/PR body、D4 候选拆表 | CA-WP7, CA-WP9 | `zdoc` PR（两条 propose lane + watchdog/manual 工作流 + 审计候选分类 + 单测） | 小（1 天） |
 
 ---
 
@@ -378,7 +379,11 @@ Editing this pull request body does nothing: the executor reads comments only.
   8. **整页重写缺保真信号（P2）**：暂存报告与快照给出每页的 heading 集合增量与字节增量（复用 `collectHeadings`），heading 减少的页在确认评论里显式标黄，供人判断是否语义丢段。
   9. **`no_hunks` 与审计候选的边界**：`no_hunks` 页不是提案（不计未复核）；审计"云页候选"只在人工审计脚本里，不进回复块——这两条已在修订 7 写明，这里再作为验收点。
 
-- **归入后续 WP10（不进 WP7，避免扰动其依赖的 lane）**：① 逐页串行模型调用 × 45 分钟 job 上限可能形成"每日跑、每日不交付"的循环 → 有界并发（3–4）/超时与部分交付；② 无人裁决的悬挂 PR 提醒、manual lane 的 degraded 摘要行；③ 把 WP9 的只读审计（云页候选表）接进 lane 的 artifact/PR body。
+- **CA-WP10（12-05 落地，闭合本包四项遗留）**：
+  - **逐页串行 → 有界并发 + 墙钟预算**：两个 propose 脚本的首轮改为有界并发（`--max-concurrency`，默认 3；每单元独立沙盒，结果按页序回收，接受/去重/报告顺序不变）。`--deadline-ms`（cloud-pages 默认 30 分钟、manual 18 分钟，对应 45/30 分钟的 job 上限）在剩余不足一分钟时不再发起新回合，并把单回合的 provider 超时压到剩余预算；未开始的首轮与未进行的修复分别记入报告 `deadline.skipped_pages` / `deadline.repair_skipped_pages`，运行仍写出部分交付的 artifact，并以 `degraded` 说明跳过了哪些页。
+  - **悬挂 PR 提醒**：每日 pin-drift watchdog 增加只读步骤，列出两个 lane 的开放提案 PR、读其头部分支的账本，把超过 3 天且 `decisions: []` 的 PR 标为 `awaiting`（账本读不到标 `unreadable`，不猜），写进 run summary 与 report card；不评论、不打标、不关 PR。
+  - **manual lane 的 degraded 摘要**：manual-update 在 cloud-content 提案后读 `cloud-propose-report.json` 的 `summary.degraded` / `summary.reason` / `summary.deadlineSkipped`，写入 step summary（与 cloud-pages lane 同形），避免"每日降级但永远绿"。
+  - **审计接进 lane**：cloud-pages refresh 在起草后用已有的两个 checkout 跑只读审计，四张表进 run artifact；成功时把 Markdown 追加进 PR body（沿用 PR-body 预算截断），失败只发 warning，不阻断刷新。
 
 - **验证命令**：
   - `pnpm test:for-change -- .github/workflows/shared-docs-proposals-adjudicate.yml scripts/docs-workflow/shared-docs-adjudicate-proposals.js`
@@ -497,7 +502,7 @@ Editing this pull request body does nothing: the executor reads comments only.
 | D2 | 云侧能力真值（`zdoc-matrix`）在 GitHub Actions 中如何供给？ | 通过定期同步或只读构建产物提供的静态 JSON 快照（`--matrix-snapshot`），缺省时降级为仅用本仓 REST OpenAPI + 现有 `content/`，不在 CI 启动外部 MCP。 | CA-WP2 |
 | D3 | 层 2（`shared-docs-cloud-pages-refresh.yml`）的定时频率？ | **已定：每日低峰**（用户拍板）。SDK 源码云侧独有模块的发版频率低于 `web-content` 文档提交，且零 diff 时零模型消耗，因此按日跑的成本可接受；排程放在低峰时段错开 `docs-production-dev` 之外的负载。 | CA-WP6 |
 | D3b | 是否给 CA-WP6 加跨运行的模型支出上限/告警？ | **不加**（用户拍板，理由：内容上线优先）。现有预算只有单次运行维度（`MAX_CHANGED_PAGES=30`、`maxGateBuilds`、`maxDiffBytes`、`maxPromptBytes`）。若日后成本失控，先看 `cloud-pages-propose-report.json` 的 `summary` 与 `gate_builds`，再决定是否补上限；不要在没有实际失控证据前先加刹车。 | CA-WP6 |
-| D4 | 层 2 是否允许 Agent 提出“新建此前不存在的 `cloud_pages` 页面”？ | **提案不受限，采纳必须人工**：`watchers[].cloud_pages[]` 是提案范围声明，新页照常起草并标 `new_page`，但任何自动路径都不得写 `manual.yaml` 或真 `content/`——沙盒登记只用于取得构建证明，人类在 PR 里确认 slug 与登记后才落地。原设计用 `allow_new_pages` 默认关在**提案**阶段掐掉信号，与本 lane 其余部分"自由提案、绝不自动采纳"的原则相反；它担心的情况（把内部工具类写成公开文档）由人工评审 draft PR 处置，不靠封提案。 | CA-WP4 / CA-WP5 / CA-WP6 |
+| D4 | 层 2 是否允许 Agent 提出“新建此前不存在的 `cloud_pages` 页面”？ | **提案不受限，采纳必须人工**：`watchers[].cloud_pages[]` 是提案范围声明，新页照常起草并标 `new_page`，但任何自动路径都不得写 `manual.yaml` 或真 `content/`——沙盒登记只用于取得构建证明，人类在 PR 里确认 slug 与登记后才落地。原设计用 `allow_new_pages` 默认关在**提案**阶段掐掉信号，与本 lane 其余部分"自由提案、绝不自动采纳"的原则相反；它担心的情况（把内部工具类写成公开文档）由人工评审 draft PR 处置，不靠封提案。**CA-WP10 补正（12-05）**：`cloud_pages` 只能登记上游两棵树都不存在的页——构建先占上游身份（含 exclude 页保留的地址），登记上游页必然 `CONFIG_SLUG_DUPLICATE`。因此审计的"云页候选"按 `--upstream-repo` 在 `lock.yaml` 两个 pin 上证明的存在性拆成"上游已存在页（用 transform 或上游改）"与"云专页（可登记）"两张表；缺证据（未给 checkout 或 pin 不可读）只报 `unknown`，不推荐任一动作。 | CA-WP4 / CA-WP5 / CA-WP6 / CA-WP10 |
 | D5 | 人的裁决从哪里进入流水线？ | PR **评论**里的结构化回复块（`issue_comment` 驱动），不解析 PR body、不解析自由文本。身份走仓库变量 allowlist，变量未配置时执行器整体关闭；bot 身份一律拒收。每条回复绑定 `proposals_sha256`，提案变了旧回复整体失效。 | CA-WP7 |
 | D6 | 新登记的云页落在哪个发布通道？ | 一律 `channel: next`（缺省 `both` 会让新页立刻出现在 current 通道，等于宣称它此前已存在）。通道翻转不新增机制：现有 promote 命令已把 `channel: next` 的云页翻成双通道可见并记 `cloudPagesPromoted`。人可在回复里显式覆盖为 `current` 或 `retire-in-next`。 | CA-WP5 / CA-WP7 |
 | D7 | 云页正文提案用哪种 `kind`？ | 新增 `update_cloud_page`（"替换整页正文"，创建与编辑共用，`new_page` 区分），`update_transform_fragment` 保留给共享页 lane 里真正注入 transform 片段的场景。先前因为只有后者能携带正文而复用，导致新页提案的 `kind` 字面撒谎。 | CA-WP1 / CA-WP5 |
