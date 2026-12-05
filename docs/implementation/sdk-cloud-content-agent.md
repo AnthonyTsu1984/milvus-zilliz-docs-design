@@ -258,8 +258,9 @@ CA-WP9 是对 **CA-WP4/WP5/WP6 归因模型的升级**：现行 watcher 以文�
   - `.github/workflows/shared-docs-proposals-adjudicate.yml`（新增）
   - `scripts/docs-workflow/shared-docs-adjudicate-proposals.js`（新增：严格解析 + 确定性落盘 + 构建证明）
   - `scripts/docs-workflow/shared-docs-adjudicate-proposals.test.js`（新增）
-  - `shared-docs/<group>/cloud-proposals-adjudication.json`（新增，随组提交的裁决账本）
+  - `shared-docs/<group>/cloud-proposals-adjudication.json`（新增，随组提交的裁决账本；快照由 lane 写入，见下方修订 1）
   - `scripts/docs-workflow/test-matrix.json`、`deploy/contracts/path-filters.json`
+  - **另需（WP8/WP9 落地后新增）**：`scripts/docs-workflow/shared-docs-manual-stage-cloud-patches.js`、`scripts/docs-workflow/shared-docs-cloud-pages-stage.js`、`.github/workflows/shared-docs-manual-update.yml`、`.github/workflows/shared-docs-cloud-pages-refresh.yml`（写快照与裁决模板）；`scripts/docs-workflow/shared-docs-manual-cloud-propose.js`、`scripts/docs-workflow/shared-docs-cloud-pages-propose.js`（读账本过滤 `reject`）；建议一个共享 helper（读账本 + 规范化 + 过滤），避免两处各写一份。
 
 - **两种模式的语义是反的（D1 已定为"PR 必须带 diff"）**：
   - **报告模式**（`stage_cloud_patches=false`，逃生舱）：片段没写进 PR，`accept` = 落盘。默认动作必须是 `defer`，因为沉默不能等于发布。
@@ -348,6 +349,23 @@ Editing this pull request body does nothing: the executor reads comments only.
   6. **回退必须仍然过构建**：`reject`/`defer` 把目标文件恢复成暂存前的字节后，复用 CA-WP3 的沙盒构建证明（沙盒组 = `<tmp>/<group>`）再跑一次；不通过则该条如实报错并保持原状，其余条目不受影响。`accept` 不写任何字节。
   7. **回退要成组**：新页的登记行（`cloud_pages` 里那三行）与它的 `content/` 文件必须一起回退，只回退其一会让组进入 `TRANSFORM_CONTENT_NOT_FOUND` 或留下孤儿内容。回退登记行时**只在 `cloud_pages:` 段内做定点文本删除**，**绝不走 YAML 解析再序列化**——node 的 `manual.yaml` 有 3500+ 行，往返会重排整份文件、把评审 diff 变成不可读。
   8. 落盘后写裁决账本并提交，同一条命令的重复投递按评论 id 判定为 no-op。
+
+- **WP8/WP9 落地后的修订（12-05，随 WP7 实现，必须照此做）**：读完已合并的 WP8（#1731）与 WP9（#1738）实现后，原 WP7 规格有 9 处需要改，否则执行器会拿不到提案、写错字节或与定时 lane 抢锁。
+  1. **提案快照必须随 PR 落盘，执行器不能从 artifact 或 PR body 取提案**。WP3/WP6 的暂存步骤在提交 staged 内容时，同一次提交写入 `shared-docs/<group>/cloud-proposals-adjudication.json`：`{schema_version, group, mode, pr_head, proposals_sha256, decisions: [], items: [{id, page, kind, target_file, channel, new_page, content_sha256, matched_by?}], advisory: [{id, page, kind, summary, matched_by?}], proposed_content?}`。这是 WP7 新增的**写入方**，原文件清单没列：`shared-docs-manual-stage-cloud-patches.js`、`shared-docs-cloud-pages-stage.js`、`shared-docs-manual-update.yml`、`shared-docs-cloud-pages-refresh.yml`。
+  2. **`proposals_sha256` 只对 items 计算，不对整个提案文档**。提案文档带 `model`/`base_pin`/`head_pin`，lane 重跑即使提案字节完全相同也会变；对整文档取哈希会让每条旧回复无谓失效。定义为：按 id 排序后的 `(id, page, kind, target_file, channel, new_page, content_sha256)` 规范化 JSON 的 sha256（advisory 只含 `id,page,kind,summary`）。
+  3. **advisory kinds 的裁决语义（WP8 新增的 `flags.json` 通道）**。它们没有字节，必须单列：
+     - `accept` = 只记账"已复核"，不写字节；
+     - `reject` = 记账一条**抑制键**（`page + kind`），lane 下次不再提这条——这要求 WP2/WP5 在产出 items 后读账本过滤，属于 WP7 新增的文件改动：`shared-docs-manual-cloud-propose.js`、`shared-docs-cloud-pages-propose.js`（建议抽一个共享的 `cloud-adjudication-ledger` helper：读 + 规范化 + 过滤）；
+     - `defer` = 不记账，下一轮重新提。
+     回复模板必须把 advisory 单独成节（"无字节可移除"），否则 `reject` 看起来像回退。
+  4. **新页在暂存模式下当前没有登记行**。D4 落地后 WP3/WP6 **从不写 `manual.yaml`**，所以暂存 PR 里新页只有报告、没有字节。原规格"reject 按 id 回退登记行"不成立。改为：
+     - 暂存模式：`reject`/`defer` = 只记账（无字节可回退）；`accept` = **落盘**（创建 `content/<file>` + 在 `cloud_pages:` 段内定点插入登记行 `channel: <...>`），因为 D4 的"文件名是人的决定"，暂存模式的 accept 必须与报告模式一样显式带 `content_file`（模板预填提案的 host-derived 名字，人可改）与可选的 `channel`（默认 `next`）；
+     - 报告模式：维持原规格（`accept` 落盘，必须带 `content_file` + `channel`）。
+  5. **回退是文件级，不是文件内片段手术**。WP3 的提案 `target_file` 也是一个独立的 fragment 文件（`content/<file>`，每个声明 fragment 一个候选），WP6 是一页一文件。因此 `reject`/`defer` 的回退 = 用 PR 的 merge-base 版本覆盖该文件（新页则删除），**不要**在文件内删片段。回退前必须校验当前字节的 sha256 仍等于快照里的 `content_sha256`，否则拒绝并回报"PR 在提案之后被改过"。
+  6. **concurrency 必须按分支前缀选 lane**。原规格"复用 `shared-docs-manual-lane-<group>`"对 WP6 是错的：cloud-pages 用 `shared-docs-cloud-pages-lane-<group>`。规则：`shared-docs-cloud-pages/*` → `shared-docs-cloud-pages-lane-<group>`；`shared-docs-update/*`、`shared-docs-promote/*` → `shared-docs-manual-lane-<group>`。选错会与正在跑的 refresh 抢同一组文件。
+  7. **WP9 的归因信息进快照与确认评论**。items/advisory 记录 `matched_by`（`semantic:<key> @ file:line` / `discovered: <id> @ file:line` / `path-only`），确认评论逐条回显，评审人不用翻 artifact 就知道为什么这页被提案。被 WP9 判为 `no_hunks` 的页没有 item，**不计入"未复核"**；审计的"云页候选"（如 `Client/session.md`）不是提案，**绝不进回复块**，只作为登记建议单列。
+  8. **报告模式的快照必须带正文**，否则执行器没有 `proposed_content` 可落盘。暂存模式不写 `proposed_content`（正文已在 PR diff 里，靠 `content_sha256` 校验）；报告模式把正文写进快照，总大小按 lane 现有单次预算封顶，超限 fail-closed。模板由 lane 从快照渲染（不是静态文本），body 里预填 `accept`、advisory 单独一节。
+  9. **幂等键补全**：确认评论与提交信息记录 `comment_id + proposals_sha256 + pr_head`；`pr_head` 已变（有人在提案后推了新提交）时整条命令拒绝并回报新模板，绝不把决定套到不同内容上。
 
 - **验证命令**：
   - `pnpm test:for-change -- .github/workflows/shared-docs-proposals-adjudicate.yml scripts/docs-workflow/shared-docs-adjudicate-proposals.js`
