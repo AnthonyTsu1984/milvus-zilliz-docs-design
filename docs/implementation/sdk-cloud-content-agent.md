@@ -381,7 +381,7 @@ Editing this pull request body does nothing: the executor reads comments only.
 
 - **CA-WP10（12-05 落地，闭合本包四项遗留）**：
   - **逐页串行 → 有界并发 + 墙钟预算**：两个 propose 脚本的首轮改为有界并发（`--max-concurrency`，默认 3；每单元独立沙盒，结果按页序回收，接受/去重/报告顺序不变）。`--deadline-ms`（cloud-pages 默认 30 分钟、manual 18 分钟，对应 45/30 分钟的 job 上限）在剩余不足一分钟时不再发起新回合，并把单回合的 provider 超时压到剩余预算；未开始的首轮与未进行的修复分别记入报告 `deadline.skipped_pages` / `deadline.repair_skipped_pages`，运行仍写出部分交付的 artifact，并以 `degraded` 说明跳过了哪些页。
-  - **悬挂 PR 提醒**：每日 pin-drift watchdog 增加只读步骤，列出两个 lane 的开放提案 PR、读其头部分支的账本，把超过 3 天且 `decisions: []` 的 PR 标为 `awaiting`（账本读不到标 `unreadable`，不猜），写进 run summary 与 report card；不评论、不打标、不关 PR。
+  - **悬挂 PR 提醒**：每日 pin-drift watchdog 增加只读步骤，列出两个 lane 的开放提案 PR、读其头部分支的账本，把超过 3 天且没有裁决的 PR 标为 `awaiting`（尚无账本快照＝决策数为零，同样按龄升级；只有账本读取失败或解析失败才标 `unreadable`，不猜），写进 run summary 与 report card；不评论、不打标、不关 PR。
   - **manual lane 的 degraded 摘要**：manual-update 在 cloud-content 提案后读 `cloud-propose-report.json` 的 `summary.degraded` / `summary.reason` / `summary.deadlineSkipped`，写入 step summary（与 cloud-pages lane 同形），避免"每日降级但永远绿"。
   - **审计接进 lane**：cloud-pages refresh 在起草后用已有的两个 checkout 跑只读审计，四张表进 run artifact；成功时把 Markdown 追加进 PR body（沿用 PR-body 预算截断），失败只发 warning，不阻断刷新。
 
