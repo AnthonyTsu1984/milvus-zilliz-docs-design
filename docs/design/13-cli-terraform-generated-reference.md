@@ -4,7 +4,7 @@
 
 **参与方**：zdoc 工具链（`packages/docs-tooling/src/reference/`、`packages/docs-tooling/src/manuals/registry.ts`、`scripts/docs-workflow/`）、GitHub Actions（新增 `{cli,terraform,cloud-sdk}-upstream-{drift-watchdog,refresh}.yml`）、zdoc 维护者（fragments 与生成器评审）、文档工程师（叙述与三语译文评审）。
 
-**状态**：2026-12-04 定稿初稿，同日评审拍板：第 9.1 节 D1–D11 全部按推荐采纳（含仓库形态裁决=不建独立仓、不用 submodule）；新增第三实例 cloud-sdk（依据 2026-12-04 探测，原文见 [research/evidence/cloud-sdk-reference/](../../research/evidence/cloud-sdk-reference/)），其 CD1–CD4 亦于同日拍板（见 9.2，其中 CD3 由用户补充裁决：extras 门控面系其它工具的包装入口，文档外链对应工具官方文档而非自行撰写）。**全案已无开放决策点，未实施**。文中行号引用以调研日（2026-12-01 / 2026-12-04）的 zdoc 与上游为准，实施前须按当时 master 重验。2026-12-04 追加冻结：Agent 刷新沙箱铁律（D12）与「共享骨架 + 三 adapter」实现裁决（D13），见 2.4 与 9.3。
+**状态**：2026-12-04 定稿初稿，同日评审拍板：第 9.1 节 D1–D11 全部按推荐采纳（含仓库形态裁决=不建独立仓、不用 submodule）；新增第三实例 cloud-sdk（依据 2026-12-04 探测，原文见 [research/evidence/cloud-sdk-reference/](../../research/evidence/cloud-sdk-reference/)），其 CD1–CD4 亦于同日拍板（见 9.2，其中 CD3 由用户补充裁决：extras 门控面系其它工具的包装入口，文档外链对应工具官方文档而非自行撰写）。**实施进度（2026-12-06 按 zdoc master `c5c8939516` 复核）**：zilliz-cli 各期代码已合并——P0 fragments 与生成器 #1721（`20e82a315`）、共享沙箱 #1723（`da75c6275`）、P1 提取器 + pin + 只读 watchdog #1758（`94e771a8c`）、P3 refresh lane 与 2.0.5 全量内容 #1763（`2634a873f`）、P2 生产切换 #1765（`42f5a087d`）；dev 上 en / zh-CN / ja-JP 各 156 页；首个 CLI watchdog run（`47587961915`）通过，结论 `no-drift`。未开工：Terraform 与 cloud-sdk 两实例，以及 D4 所说的侧栏改版（现有四类：Cloud Management / Access Control / Configuration / Data Operations）。**仍有一个开放项**：CLI 是否接入自动派发（见 9.4）。文中行号引用以调研日（2026-12-01 / 2026-12-04）的 zdoc 与上游为准，实施前须按当时 master 重验；标注「2026-12-06 复核」的行号以 `c5c8939516` 为准。2026-12-04 追加冻结：Agent 刷新沙箱铁律（D12）与「共享骨架 + 三 adapter」实现裁决（D13），见 2.4 与 9.3；2026-12-06 追加：REST ↔ CLI「watchdog → dispatch → refresh → Draft PR」链路的共享边界与范围裁决（D14），见 2.5 与 9.3。
 
 ---
 
@@ -46,7 +46,7 @@ REST 数据面已投产的四件套，三条线全部复用其形态：
 | 源真相 | OpenAPI fragments（`meta/openapi/*.json`） | 命令 fragments（`meta/commands/*.json`） | 资源 fragments（`meta/resources/*.json` + provider 页） | 服务 fragments（`meta/services/*.json` + client 页） |
 | 上游提取器 | Go AST（milvus data-plane）/ spec-file | Python Click 反射 | `terraform providers schema -json` | Python 反射 + AST 混合（REST 锚点） |
 | pin / ledger / mirror / diff | `meta/upstream/` + `upstreamDiff/*` | 同构复用 | 同构复用 | 同构复用 |
-| watchdog / refresh PR | 每日只读 + 单飞 refresh Draft PR | 同构复用 | 同构复用 | 同构复用 |
+| watchdog / refresh PR | 每日只读 + 自动判定派发 + 单飞 refresh Draft PR | 已落地：每日只读 + 单飞 refresh Draft PR，**仅手动派发**（差异与共享边界见 2.5） | 同构复用；是否自动派发未定（见 9.4） | 同构复用；是否自动派发未定（见 9.4） |
 | 生成器 | refGen + Nunjucks | 同构简化版 | 同构简化版 | 同构简化版 |
 | 中文标题映射 | `titles.json` 反查 | **不需要**（slug 三语一致，固化进 fragment） | **不需要**（slug = 资源名） | **不需要**（slug = 服务/方法名） |
 | 迁移契约 | `fragment-migration.json`（legacy） | 不需要（inventory 契约） | 不需要，改 schema-parity 契约 | 不需要，Global 面接 REST 交叉锚 + inventory 契约 |
@@ -60,34 +60,55 @@ Agent 不变量（与设计 12 一致）：Agent 只在候选 PR 阶段运行，
 
 ```
 packages/docs-tooling/src/reference/
-  common/                                   # master，三实例共享（P1 起逐步上提）
-    agentSandbox/                            # manifest 白名单 / preflight / 输出收集 / 批预算（见 2.4）
+  common/                                   # 跨实例共享；master 上目前只有 agentSandbox/
+    agentSandbox/                            # manifest 白名单 / prepare / preflight / 输出收集 / 批预算 / advisory flags（见 2.4）
+
+  cli/                                      # zilliz-cli 实例（P0–P3 的代码已合并）
+    README.md  package.json                  # package.json 只声明 {"type":"commonjs"}
+    contracts/                               # 6 份 schema：command-fragment / fragment-inventory / categories / upstream-lock / upstream-skeleton / upstream-ledger
+    meta/commands/                           # 28 个 fragment 组文件，155 条已文档化命令
+    meta/categories.json  meta/fragment-inventory.json
+    meta/upstream/{cli-upstream-lock.json, cli-upstream-skeleton.json, ledger.json}
+    templates/page.md
+    upstream/{cliUpstream,cliUpstreamDiff,cliUpstreamGap,cliUpstreamRefresh,cliUpstreamRelease}.js
+                                            # lock 校验与稀疏检出 / 差距引擎 / 缺口清单 / refresh / release 与 GitHub 访问
+    upstream/python/{extract_cli_skeleton.py, requirements.txt}
+                                            # Click 反射提取器；依赖精确 pin
+    agent/cliProsePatch.js                   # 节点级 prose patch，使用 common/agentSandbox 的 manifest 校验
+    cliFragments.js  cliGen.js  cliDerivationManifest.js
+                                            # derivation manifest 仍在 CLI 本地，未上提
+    scripts/{bootstrap-from-dev,shadow-audit}.js
+
+scripts/cli-upstream/{drift-watchdog.js, refresh.js}      # 两个 workflow 的入口
+.github/workflows/cli-upstream-{drift-watchdog,refresh}.yml
+```
+
+以上为现状（2026-12-06 复核，省略 `*.test.js`）。D13 所说的「三个 adapter」是职责划分，CLI 目前并未按 `cli/adapters/` 目录成形：pin 解析与检出在 `upstream/cliUpstream.js` 与 Python 提取器，页面契约在 `contracts/` + `templates/` + `cliGen.js`，差分在 `upstream/cliUpstreamDiff.js`。初稿里的 `cli/extractor/`、`common/upstreamLoop/`、`common/derivationManifest/` 均未落地，CLI 的刷新循环与 derivation manifest 至今是 CLI 本地模块。
+
+**规划中、尚未开工的部分**（Terraform / cloud-sdk 接入时按 D13 落地；`common/upstream/` 的范围见 2.5）：
+
+```
+  common/
+    upstream/                                # D14：GitHub 访问 / 分页 / 测试夹具
     upstreamLoop/                            # lock / ledger / diff / mirror / assembler / applier（按实例注入 schema 与 validator）
-    derivationManifest/                      # 泛化版 manifest（CLI 的 cliDerivationManifest 在 P1 上提）
+    derivationManifest/                      # 泛化版 manifest（CLI 的 cliDerivationManifest 届时上提）
 
-  cli/                                      # master，实例 = 三个 adapter
-    contracts/ meta/commands/ meta/categories.json meta/fragment-inventory.json
-    meta/upstream/{cli-upstream-lock.json, ledger.json}
-    templates/ extractor/extract_cli_skeleton.py
-    adapters/{extract.js, pageContract.js, pin.js}   # 注入 common/upstreamLoop 与 common/agentSandbox
-    index.js / cliGen.js / cliDerivationManifest.js
-
-  terraform/                                # 同构：只实现自己的三个 adapter
+  terraform/                                 # 同构：只实现自己的三个 adapter
     meta/{resources/, provider.json, upstream/terraform-upstream-lock.json}
-    schemaExtract/                            # pinned release 二进制 + terraform providers schema -json
+    schemaExtract/                           # pinned release 二进制 + terraform providers schema -json
     adapters/{extract.js, pageContract.js, pin.js}
 
-  cloud-sdk/                                # 同构：只实现自己的三个 adapter
+  cloud-sdk/                                 # 同构：只实现自己的三个 adapter
     meta/{services/, client.json, upstream/cloud-sdk-upstream-lock.json}
     extractor/extract_sdk_skeleton.py
     adapters/{extract.js, pageContract.js, pin.js}
 
-.github/workflows/{cli,terraform,cloud-sdk}-upstream-{drift-watchdog,refresh}.yml
+.github/workflows/{terraform,cloud-sdk}-upstream-{drift-watchdog,refresh}.yml
 ```
 
-布局纪律（D13）：**共享骨架只有一份，产品差异只允许存在于三个 adapter**（提取器 / 页面契约与模板 / pin 解析）。P0 已按实例落地 CLI 全套（`cli/` 当前自带 cliFragments / cliGen / cliDerivationManifest，已验证 133 页零差异）；P1 以 CLI 为宿主把 agentSandbox 与 upstreamLoop 写入 `common/`，把 CLI 薄成 adapter；Terraform / cloud-sdk 接入时只新增 adapter，不复制刷新循环。REST 的 `rest/upstreamDiff` 暂不重构，等第二个消费者出现再提取；任何「为让第二处跑通而改同一段逻辑」的重复，一律上提 `common/`。
+布局纪律（D13，裁决不变）：**共享骨架只有一份，产品差异只允许存在于三个 adapter**（提取器 / 页面契约与模板 / pin 解析）。落地现状：P0 以 `origin/dev` 三语页为种子 bootstrap，133 页零差异，补齐 2.0.5 后为 155 页；`common/agentSandbox/` 已上提，生产调用方是 shared-docs 两条 lane 的 `scripts/lib/agent-writing-unit.js`；`upstreamLoop` 与 `derivationManifest` **尚未上提**——按 D13，它们在 Terraform / cloud-sdk 接入时才提取，届时只新增 adapter，不复制刷新循环。任何「为让第二处跑通而改同一段逻辑」的重复，一律上提 `common/`。REST 的 `rest/upstreamDiff` 不在 D13 范围内：第二个消费者（CLI）出现后经 2026-12-05 评审，REST ↔ CLI 之间值得共享的只有「连 GitHub」的底层管件（D14，见 2.5），差分、报告、派发与交付的 schema 和语义互不兼容，不提取。
 
-发布产物（dev，进 `candidateDerivedPaths`，由 sync 在候选提交上确定性重生成，两端禁手改）：`content/{en,zh-CN}/reference/{cli/cli,terraform,cloud-sdk}/`、`generated/{en,zh-CN}/sidebars/{cli,terraform,cloud-sdk}.sidebar.js`、`generated/*/manifests/{cli,terraform,cloud-sdk}-derivation.json`、（CLI 选三语直出时）`i18n/ja-JP/.../cli/cli/`。
+发布产物（dev，进 `candidateDerivedPaths`，由 sync 在候选提交上确定性重生成，两端禁手改）：`content/{en,zh-CN}/reference/{cli/cli,terraform,cloud-sdk}/`、`generated/{en,zh-CN}/sidebars/{cli,terraform,cloud-sdk}.sidebar.js`、`generated/*/manifests/{cli,terraform,cloud-sdk}-derivation.json`、（CLI 已按 D1 三语直出）`i18n/ja-JP/docusaurus-plugin-content-docs-reference/current/cli/cli/`。其中 CLI 的三语内容、`cli.sidebar.js` 与 `cli-derivation.json` 已在 dev 上（三语各 156 页）；Terraform 与 cloud-sdk 两列仍为规划。
 
 ### 2.3 仓库形态裁决：不建独立仓、不用 submodule（2026-12-04）
 
@@ -103,7 +124,7 @@ packages/docs-tooling/src/reference/
 
 铁律：**模型只能在 sandbox 里写；只有必要的素材可以进 sandbox；只有写好的内容才能出 sandbox**。sandbox 是一个指定目录；实现参照翻译工作流（下列事实均为 2026-12-04 zdoc 实测）：
 
-- sandbox = 一次性的独立目录。翻译先例：`agenticProvider.js run --site-dir <dir> --sandbox-mode workspace-write`，CI 中 site-dir 为全新 checkout 的 `GITHUB_WORKSPACE`。
+- sandbox = 一次性的独立目录。翻译先例：`agenticProvider.js run --site-dir <dir> --sandbox-mode <mode>`，CI 中 site-dir 为全新 checkout 的 `GITHUB_WORKSPACE`；该脚本参数的缺省值是 `workspace-write`，但翻译 CI 实际传的是 `--sandbox-mode danger-full-access`（原因见本节末「实现现状与偏差」）。
 - **manifest 即白名单**：item 采用 exact-keys 校验（翻译先例 `{sourcePath,targetPath,sourceHash,locale,type,reason}`）＋ 安全相对路径断言 ＋ `targetPath === expectedTargetPath`，模型不能自选落点。
 - **出关 = 确定性校验 + hash 核对**：翻译先例以 `validate-translation-file.js` 作为 agent 可调用的 verification tool；跑完后只按 manifest 声明的 target 逐个校验（`targetFileHash`）并收集，声明范围外的写入一律丢弃。
 - **上下文控制**：翻译先例 chunk 目标 16000 字符 / 上限 20000，按 group manifest 分批（`--max-files`）＋限并发；既有译文作语义种子，模型只写增量。
@@ -118,18 +139,64 @@ $RUNNER_TEMP/<product>-agent/<run-id>/
 ```
 
 - agent 以 `cwd=out/`、`sandboxMode=workspace-write` 启动，写入物理上只能落在 `out/`；preflight 断言「写 `in/` 必须失败」。这与翻译 CI 的 `danger-full-access` **有意不同**：云侧三线的 runner 是临时环境，但我们不需要全盘写权限，用更严模式（用户裁决 2026-12-04）。
+- **实现现状与偏差（2026-12-06 复核 `common/agentSandbox/sandbox.js` 及其生产调用方）**：GitHub 托管 runner 不具备 `workspace-write` 所需的 bubblewrap 命名空间，生产环境的 agent 线程实际以 `danger-full-access` 启动（`scripts/lib/agent-thread.js` 的头注释，shared-docs 两个 propose 入口与翻译 workflow 一致）。因此上一条的「写入物理上只能落在 `out/`」在托管 runner 上**尚不成立**，是目标而不是已成立的物理事实。当前保证来自三件事：① **目录权限**——准备阶段把沙箱根与 `in/` 置为只读、`out/` 是唯一可写目录，preflight 在任何付费调用前实测「写根与写 `in/` 被拒、写 `out/` 成功」；② **manifest 白名单**——只有声明的素材进 `in/`，带 SHA-256 绑定；③ **单向采集**——`collectSandboxOutputs` 只接受声明的输出，`lstat` / `O_NOFOLLOW` 拒绝 symlink、目录与硬链接，`in/`、manifest 或根布局被改动即 fail-closed，仓库落盘始终由宿主完成。这是**上下文隔离，不是 OS 级写屏障**：agent 线程的 cwd 只含声明的素材，但行为不端的模型在文件系统层面并非写不了别处，所以安全性由采集器与下游闸保证，并要求提示词里不出现仓库绝对路径 / 凭据 / 内部 URL、素材里不含指回仓库的引用。若要真正的写屏障，须先解决 runner 能力（self-hosted 或其它隔离手段），不能靠改 `--sandbox-mode` 参数获得。`common/agentSandbox/` 目前的生产调用方是 shared-docs 两条 lane 的 `scripts/lib/agent-writing-unit.js`；CLI 的模型调用阶段尚未接入 refresh workflow（`cli/agent/cliProsePatch.js` 目前只有测试与矩阵条目引用），接入时沿用同一套形状。
 - 出关四道闸：① schema / 契约校验（三语完整、slug 唯一）；② 命令集合不增不减；③ **结构字段必须等于骨架**（提取器是结构真值，模型只能产 prose 与 `x-i18n`）；④ 结构变更由宿主确定性 assembler 应用（REST 先例），模型永不写路径或值。
 - **输出粒度（用户裁决 2026-12-04）**：模型产出的是**节点级 prose patch**（command + 字段路径），**不是整文件覆盖**；**不允许增删 Admonition / 示例 / 表格**等结构内容——结构由提取器与宿主 assembler 决定，新增示例或 Admonition 一律人工补。整文件覆盖会让人写文案被顺手重写，节点级 patch 让“只改该改的”在机制上成立。
 - 上下文预算：一次调用 = 一个 fragment 组 + 其 diff slice；`<PRODUCT>_AGENT_BATCH_TARGET_CHARS` / `_MAX_CHARS` 默认 16000 / 20000，并发 2；永不把全量 fragment 集塞进上下文；未变节点的旧译文原样复用。
 - 任一条不过 → 整批丢弃并列入 refresh PR 的未决清单，绝不半发布。
 - **凭据复用（用户裁决 2026-12-04）**：提取与刷新沿用现有 `REST_UPSTREAM_GITHUB_TOKEN`（私有仓 contents:read）与 `REST_UPSTREAM_REFRESH_PAT`（推分支/开 PR/触发 workflow），不新申请；等权限或爆炸半径有硬要求时再拆独立 token。
 
+### 2.5 自动刷新链路：watchdog → dispatch → refresh → Draft PR 的共享边界（2026-12-06 增补，D14）
+
+2.1 表把这一行笼统写成「同构复用」。zilliz-cli 落地后有了第二个真实消费者，REST 与 CLI 的链路逐段对照如下。本节只界定**哪些值得共享**；各产品自己的 pin、提取器、差分与页面契约不在此列。以下事实均为 2026-12-06 按 zdoc master `c5c8939516` 复核。
+
+**REST 四段链路**（REST 侧设计见 zdoc `.claude/plans/2026-11-09-rest-upstream-auto-refresh-linkage.md`）：
+
+1. **只读扫描**：`rest-upstream-drift-watchdog.yml` 每日 `17 4 * * *`（也可手动触发），`permissions: contents: read`。`scripts/rest-upstream/drift-watchdog.js` 对 lock 里每个 source 比较跟踪 ref 的 HEAD 与 pin，漂移时用确定性差分分类，产出 `watchdog-report.json`（`sources[]` 加 release track 覆盖），永不写 lock。
+2. **判定与派发**：同一 workflow 的 `Dispatch refresh for drifting sources` 步骤以 `REST_UPSTREAM_REFRESH_PAT` 运行 `scripts/rest-upstream/dispatch-refresh.js`，判定全部在脚本里。`status === 'drift'` 且 `substantiveCount > 0` 才开闸（纯文案漂移不开 PR）；无同源 open PR（分支形状 `^rest-upstream-refresh/<slug>-<7–40 位 hex>$`）；24 小时内无失败的 refresh run（失败退避）；repository variable `REST_UPSTREAM_AUTO_REFRESH_DISABLED` 是 kill switch，置位时只算计划、不派发；没有 token 时计划保持未验证，绝不派发。`--execute` 在每次派发前重读 master 上的 lock，pin 已等于 HEAD 就记 `already-refreshed-at-head`，作为扫描到执行之间的 TOCTOU 复查。派发本身是 `gh workflow run rest-upstream-refresh.yml -f source=<id> -f base_ref=master -f draft_pr=true`。
+3. **refresh**：`rest-upstream-refresh.yml` **只接受 `workflow_dispatch`**，没有 cron。先跑单飞 gate（每个 source 至多一个 open refresh PR），再进提取 / 决策 / 组装 / apply。
+4. **交付**：末步 `git push` 到 `rest-upstream-refresh/<source>-<sha7>`，再 `gh pr create --draft --base master --label rest-upstream-refresh`。**「自动」只到 Draft PR，合并始终由人完成。**
+
+**CLI 现状**：`cli-upstream-drift-watchdog.yml` 每日 `43 4 * * *`，只读。漂移信号是公开镜像 `zilliztech/zilliz-cli` 上出现比 pin 更新的 `zilliz-v*` 发布版；发现新发布版即 **exit 1（故意红，作为行动信号）**，master 上的未发版提交只记 info。watchdog **不派发**；`cli-upstream-refresh.yml` 仅手动 `workflow_dispatch`，同样单飞加 Draft PR，分支 `cli-upstream-refresh/zilliz-cli-<pin7>`。首个 run `47587961915`（2026-12-06T00:28Z，手动触发，跑在 master `c5c8939516`）通过：`no-drift`（pin 2.0.5 即最新发布版），骨架重提取校验与已提交基线一致。
+
+**REST 与 CLI 的行为差异**（天真合并会改行为，差异以选项或各产品的 adapter 承载）：
+
+| 维度 | REST | CLI | Terraform / cloud-sdk 接入时 |
+|---|---|---|---|
+| 分页 | `?page=N`，`per_page=100`，至多 10 页，超出即 fail-closed（`dispatch-refresh.js` 的 open pulls 列表） | 跟 `Link: rel="next"`，至多 5 页（`cliUpstreamRelease.js` 的 `githubList`） | 两种都要支持，由调用方选择 |
+| api-version 头 | `dispatch-refresh.js`、`dispatch-pr-validation.js` 发 `X-GitHub-Api-Version: 2022-11-28`；`rest-upstream/drift-watchdog.js` 不发 | 不发 | 由选项决定，保持各调用方现状 |
+| 错误前缀 | `GITHUB_API_FAILED: <url> -> <status>`，产品上下文由外层错误码给 | `CLI_UPSTREAM_GITHUB_API_FAILED: …` | 每个产品自己的前缀 |
+| 版本语义 | 按 minor 轨比较：`compareReleaseTracks`（`major.minor.x`） | 严格三元组：`parseVersion` / `compareVersions`，不识别预发布 | Terraform 只追 stable（D10），须能识别 `v0.6.47-rc1` 一类预发布并排除，是第三种需求 |
+| 漂移信号 | 跟踪 ref 的 HEAD 与 pin 不同，再按差分算 `substantiveCount` | 镜像出现更新的发布版 | 各自定义，不共享 |
+| 派发 | 自动（`substantiveCount > 0`）加手动 | 仅手动 | 未定 |
+| 退避与 kill switch | 有（24 小时失败退避、`REST_UPSTREAM_AUTO_REFRESH_DISABLED`） | 无 | 未定 |
+| 交付 | PAT 进 push URL（`rest-upstream-refresh.yml:575`） | PAT 经 `GIT_CONFIG_*` 环境变量注入 `http.extraHeader`（`cli-upstream-refresh.yml:161-168`） | 各写一份（deliver 不抽，见下） |
+
+**共享范围（D14）**：只抽三样，落在 `packages/docs-tooling/src/reference/common/upstream/`，纯重构，现有测试锁定行为。
+
+- `github.js`：GitHub JSON 访问与分页。差异用选项承载（api-version 头、错误前缀、分页方式），**不改变任何现有行为**。
+- `testing.js`：共享的 hermetic fetch 夹具，替换各测试里重复的 `fetchStub` / `jsonResponse` / `json` / `fakeFetch`。
+- 一小段 semver 助手：把 CLI 的三元组解析与比较上提共享。REST 的 minor 轨比较语义不同，留在 REST 侧。预发布识别是 Terraform 接入时的新增需求，届时在同一模块里补，不在这次重构里预先实现。
+
+规模约 250–350 行，一到两个 PR。**不抽**的部分及理由：
+
+- `driftReport`：两边报告 schema 不兼容，REST 是 `sources[]` 加 release track 覆盖，CLI 是单 source 加 `latestRelease`。
+- `dispatch`：当前唯一需要它的消费者是 REST。CLI 现状是仅手动派发，是否接自动派发是开放项（9.4），拍板接入后再评估。
+- `deliver`：交付逻辑在 workflow YAML 里。REST 把 PAT 放进 push URL 是独立的安全债，另行修复，不与重构混在一个 PR。
+- pin 解析、提取器、差分单元与 substantive 判定、页面契约与生成器、lock / ledger schema、fragments、页面、workflow YAML：每个产品一份，不共享。
+
+**与 D13 的关系**：D13 管 cli / terraform / cloud-sdk 三实例之间的刷新循环与沙箱骨架；D14 管 REST ↔ CLI（以及将来的 Terraform / cloud-sdk）之间「连 GitHub」的底层管件。两者都不提取对方范围内的东西。
+
+**现状重复（2026-12-06 复核，带行号）**：同名的 `githubJson` 有四处——`scripts/rest-upstream/drift-watchdog.js:36`（不发 api-version 头）、`scripts/rest-upstream/dispatch-refresh.js:93` 与 `scripts/docs-workflow/dispatch-pr-validation.js:71`（都发 `X-GitHub-Api-Version`）、`packages/docs-tooling/src/reference/cli/upstream/cliUpstreamRelease.js:24`（错误前缀 `CLI_UPSTREAM_GITHUB_API_FAILED`）；另有一处内联的 `pinExists`（`scripts/cli-upstream/drift-watchdog.js:35`）。测试夹具同样重复：`fetchStub` / `jsonResponse` 见 `scripts/rest-upstream/dispatch-refresh.test.js`、`scripts/rest-upstream/drift-watchdog.test.js`、`scripts/docs-workflow/dispatch-pr-validation.test.js`，`json` / `fakeFetch` 见 `cliUpstreamRefresh.test.js` 与 `scripts/cli-upstream/drift-watchdog.test.js`。
+
+**矩阵陷阱（已实证）**：`scripts/docs-workflow/test-matrix.json` 的 `agent-sandbox` 条目 paths 含 `packages/docs-tooling/src/reference/common/**`，而选择器对所有命中条目取并集（`select-tests-for-changes.js:94`）。新建 `common/upstream/**` 不会报 gap，而是被**静默归到 agent-sandbox 套件**。因此共享层必须与矩阵拆分在同一个 PR 里落地：`agent-sandbox` 收窄为 `common/agentSandbox/**`，`common/upstream/**` 新增独立条目（focusedTests 加 gates），并同步人读矩阵。
+
 ## 3. zilliz-cli 实例设计
 
 ### 3.1 源真相与提取器
 
-- pin 对象：`zilliztech/zilliz-cloud` monorepo 的 `vdc/zilliz-cli` **与** `vdc/zilliz-cloud-sdk` 两个目录（CLI 以 editable 共装方式依赖 SDK，CI 同款；同时检出可保持 skeleton 与 pin commit 严格对应）。pin 锚点推荐「已发布 release 对应的 commit」而非 monorepo master，避免把未发版命令提前发布到公开文档（D2，已拍板）。注意 2026-12-03 起 SDK 已改名 **`zilliz-sdk`** 并发布 PyPI（0.1.0），CLI 依赖 `zilliz-sdk>=0.1.0`；早期调研「私有未发布包」的表述以探测时点为准。
-- 提取器：vendored Python 脚本，把两个目录加入 `sys.path` 后导入 `zilliz_cli.cli.main`，**递归遍历整棵 Click 树**（含 `click.Argument`、多层子命令组，保留 `hidden` 标记供裁决），输出 `cli-upstream-skeleton.json`。上游 `generate_plugin_skills.py` 已证明该反射路径生产可用；zdoc 版本不复制其跳过逻辑（顶层单命令、三级子命令组）。
+- pin 对象：`zilliztech/zilliz-cloud` monorepo 的 `vdc/zilliz-cli`。pin 锚点取「已发布 release 对应的 commit」而非 monorepo master，避免把未发版命令提前发布到公开文档（D2，已拍板）。**实现现状（2026-12-06 复核）**：lock 只 pin `vdc/zilliz-cli` 一个目录，lock schema 的 `sources` 上限为 1 项。初稿写的「与 `vdc/zilliz-cloud-sdk` 两个目录同时检出」未采用——**zilliz-cli 与 zilliz-sdk 是两个产品**，各有独立目录、lock、tag 家族、页面集与 workflow（SDK 见第 5 节）；v2.0.5 是自包含的，该 release 时 `vdc/zilliz-cloud-sdk` 目录尚不存在。只有将来 pin 到 CLI 运行时 import `zilliz-sdk` 的 release 时，提取器才需要在同一 commit 下同检 SDK 目录。另注意 2026-12-03 起 SDK 已改名 `zilliz-sdk` 并发布 PyPI（0.1.0）；早期调研「私有未发布包」的表述以探测时点为准。
+- 提取器：vendored Python 脚本 `cli/upstream/python/extract_cli_skeleton.py`。按 pin 稀疏检出该 commit 的 `vdc/zilliz-cli`，只装精确 pin 的轻量运行时依赖（不装 CLI 本体），导入 `zilliz_cli.cli` 后**递归遍历整棵 Click 树**（含 `click.Argument`、多层子命令组，保留 `hidden` 标记供裁决），输出 `cli-upstream-skeleton.json`。上游 `generate_plugin_skills.py` 已证明该反射路径生产可用；zdoc 版本不复制其跳过逻辑（顶层单命令、三级子命令组）。
 - 已知坑：①部分条件必填写在运行期 helper 而非 `click.option(required=True)`（如 `_require_unless_body(...)`），提取器需解析 help 文本中的 `(unless --x)` 模式并辅以 AST 检查；②只装轻量运行时依赖（click / requests / rich / questionary / pyyaml / jmespath），不装 CLI 本体。
 - hidden 命令与 2.0 新组的收录边界走 `ledger.json` 显式裁决（D3，已拍板：默认不收 hidden）。
 
@@ -153,7 +220,7 @@ $RUNNER_TEMP/<product>-agent/<run-id>/
 1. `registry.ts`：`cli` 的 `sources` 替换为 spec-generated 源；移除 `english-v1.4` / `english-v1.3` / `chinese-v0.1` / `chinese-v1.3` 四个 lark 源。zh Reference 出版物必须为 `local` 的守卫需从「仅豁免 restful」扩为「豁免 spec-generated」（D7，已拍板：presentation 加 `specGenerated` 字段）——这也是 Terraform 与 cloud-sdk 要用的同一处契约改动。
 2. 工作流单元：三语直出时将 `cli` 移出翻译单元序列、加入生成单元（D1，已拍板：三语直出）；fetch 侧 `publish_cli_zh-CN` 对称 `publish_rest_zh-CN`。fetch 不触发翻译的现行约定不变（本项是生成而非翻译）。
 3. 清理：`config/lark-docs.config.ts` 移除 `cliv13` / `cliv14`（重跑 `generate:lark-config`）、doc-publish-bot 的 `cliv14` 残留、`cliv14-uat-last-success.json` 快照（dev-owned，随 dev 清理）。`retiredPaths`（v0.1 / v1.3）作为防回归守卫暂留。
-4. `config/reference-retirements.json` 中 61 条 `manual: "cli"` 历史退役记录随翻译豁免一并清理（以 `translationManifest` 契约测试为准）。
+4. `config/reference-retirements.json` 中 61 条 `manual: "cli"` 历史退役记录：初稿写「随翻译豁免一并清理」，**实现没有清理**（2026-12-06 复核，61 条原样保留）。改为在校验时排除：`specGeneratedReferenceManuals()`（`packages/docs-tooling/src/manuals/derive/referenceOwnership.ts`）从 registry 派生 spec-generated manual 的集合，`assertRetirementsMatchManifest` 与 `validateReferenceTranslation` 通过 `excludedManuals` 跳过这些 manual 的记录。不排除的话，`Billing-bindcard` 与 4 条 Completion 的退休会被误判为清单不一致。
 
 ### 3.5 分支所有权与测试矩阵
 
@@ -226,12 +293,12 @@ $RUNNER_TEMP/<product>-agent/<run-id>/
 
 | 分期 | zilliz-cli | Terraform | cloud-sdk |
 |---|---|---|---|
-| **P0 源真相 + 骨架 + 影子验证** | 契约 schema / 生成器 / derivation + dev 三语 bootstrap + 临时目录 diff 审计（133 slug 零变化、无断链） | lock（pin v0.6.46）+ 42 fragment 骨架 + tfGen + registry 接线 + parity 契约 | **已完成**（本篇增补即 P0）；CD1–CD4 已拍板（9.2），P1 可启动 |
-| **P1 提取器 + pin + watchdog（只读）** | **共享 sandbox harness（`common/agentSandbox/`，CLI 为宿主）+ Click 提取器** + 只读 watchdog + cliv14 vs v2.0.x 差距清单（P1 只做 CLI adapter，SDK/TF 随后） | schema 提取步骤 + 只读 release watchdog（三个 adapter 接入共享 harness，CLI harness 稳定后） | **搭 CLI 便车：只写三个 adapter** 接入同一 harness，影子 skeleton diff（零页面切换；P1 末段或独立小 PR，不阻塞 CLI） |
-| **P2 生产切换** | registry 切源 + candidateDerivedPaths + lane 下线 + 翻译豁免 | refresh workflow + sync 重生成接线（复用 CLI 落地件） | 半独立：fragment 契约 + 生成器 + registry 接线独立做（Global 面接 REST 交叉锚；Region 面绿地无存量迁移） |
-| **P3 自动刷新 + 内容补齐** | refresh PR + v2.0 新命令分批补齐 + IA 改版（配 301） | UAT3 冒烟 + L1 / L2 阶梯进评审清单 + matrix 交叉校验 | refresh PR + Region / 数据面叙述补齐 + matrix 新源投喂 |
+| **P0 源真相 + 骨架 + 影子验证** | **已合并 #1721（`20e82a315`）**：契约 schema / 生成器 / derivation + dev 三语 bootstrap + 临时目录 diff 审计（133 slug 零变化、无断链） | lock（pin v0.6.46）+ 42 fragment 骨架 + tfGen + registry 接线 + parity 契约 | **已完成**（本篇增补即 P0）；CD1–CD4 已拍板（9.2），P1 可启动 |
+| **P1 提取器 + pin + watchdog（只读）** | **已合并 #1723（`da75c6275`，共享沙箱）与 #1758（`94e771a8c`，提取器与 watchdog）**：共享 sandbox harness（`common/agentSandbox/`，CLI 为宿主）+ Click 提取器 + 只读 watchdog + cliv14 vs v2.0.x 差距清单（SDK/TF 随后） | schema 提取步骤 + 只读 release watchdog（三个 adapter 接入共享 harness，CLI harness 稳定后） | **搭 CLI 便车：只写三个 adapter** 接入同一 harness，影子 skeleton diff（零页面切换；P1 末段或独立小 PR，不阻塞 CLI） |
+| **P2 生产切换** | **已合并 #1765（`42f5a087d`）**：registry 切源 + candidateDerivedPaths + lane 下线 + 翻译豁免 | refresh workflow + sync 重生成接线（复用 CLI 落地件） | 半独立：fragment 契约 + 生成器 + registry 接线独立做（Global 面接 REST 交叉锚；Region 面绿地无存量迁移） |
+| **P3 自动刷新 + 内容补齐** | **已合并 #1763（`2634a873f`）**：refresh lane + v2.0.5 全量内容。refresh lane 是 **dispatch-only**：仅手动 `workflow_dispatch`，单飞加 Draft PR，不自动派发（见 2.5 与 9.4）。**未开工**：D4 的侧栏改版（配 301） | UAT3 冒烟 + L1 / L2 阶梯进评审清单 + matrix 交叉校验 | refresh PR + Region / 数据面叙述补齐 + matrix 新源投喂 |
 
-CLI 先行的理由：①紧迫性——现网已在发布 v1.4 过期命令面；②有 134 页存量做 bootstrap 端到端验证；③P2 落地的 registry `specGenerated` 例外、candidateDerivedPaths、sync 重生成、workflow 双件套由 Terraform 与 cloud-sdk 直接复用。每期闸门：`pnpm test:for-change -- --base origin/master --head HEAD` 全并集 + 对应 `test:*-publication-contract` + `test:workflow-policy` + `check:localization-input-inventory` + 双站 build；P2 另跑 `test:replay:all` 与受控 `publish=false` replay。
+CLI 列的「已合并」以 2026-12-06 的 zdoc master 为准，括号内是 squash 提交。CLI 先行的理由：①紧迫性——现网已在发布 v1.4 过期命令面；②有 134 页存量做 bootstrap 端到端验证；③P2 落地的 registry `specGenerated` 例外、candidateDerivedPaths、sync 重生成、workflow 双件套由 Terraform 与 cloud-sdk 直接复用。每期闸门：`pnpm test:for-change -- --base origin/master --head HEAD` 全并集 + 对应 `test:*-publication-contract` + `test:workflow-policy` + `check:localization-input-inventory` + 双站 build；P2 另跑 `test:replay:all` 与受控 `publish=false` replay。
 
 ## 7. 出错时
 
@@ -244,7 +311,7 @@ CLI 先行的理由：①紧迫性——现网已在发布 v1.4 过期命令面�
 | pin 升级后 skeleton 与 fragments 冲突 | mirror 合并保护：结构变化确定性覆盖，已有人工叙述与 `x-i18n` 自动保留，仅新增节点进 agent 补写清单 |
 | 上游重构导致提取器失效（`_call` 签名变更 / Click 用法变化） | hermetic fixture 单测捕获；失效时 fail-closed 不误发 |
 | sandbox preflight 失败 / sandbox 不可用 | fail-closed，不调用模型，输出报告退出（翻译先例：throwaway 探针在付费前拦截） |
-| 模型试图写声明外路径或申报外文件 | 宿主拒绝并整批丢弃；`out/` 之外无写权限（workspace-write + `cwd=out`） |
+| 模型试图写声明外路径或申报外文件 | 宿主拒绝并整批丢弃：collector 只收声明的输出，`in/`、manifest 或根布局被改动即 fail-closed。边界由目录权限（根与 `in/` 只读）、`cwd=out/` 与单向采集守住，是上下文隔离而非 OS 级写屏障（实现现状见 2.4） |
 
 ## 8. 设计理由
 
@@ -254,7 +321,7 @@ CLI 先行的理由：①紧迫性——现网已在发布 v1.4 过期命令面�
 - **为什么 cloud-sdk 生成器独立于上游 `api-reference.md`**：上游文档是 pinned 生成产物（无三语、无叙述深度、形态不合站内参考页），作为叙述种子 + parity 互校对象，而非 fork 源——保持 zdoc 侧对页面形态与三语的完全所有权（CD4 同款结论）。
 - **为什么 CLI 先行**：见第 6 节。
 - **为什么 Terraform landing 零例外**：沿用 rust 决策（绿地无 master 例外）；CLI 的 `Overview.md` 是既有事实，保持不变，不回改已投产契约。
-- **为什么 Agent 只在沙箱里写**：模型只产 prose 候选，结构真值来自提取器、落盘由宿主确定性 assembler 完成；「白名单入 + 单向出关」既控制上下文成本，又让「模型误写仓库」在物理上不可能（D12，2.4）。
+- **为什么 Agent 只在沙箱里写**：模型只产 prose 候选，结构真值来自提取器、落盘由宿主确定性 assembler 完成；「白名单入 + 单向出关」既控制上下文成本，又让模型产出进入仓库只有一条路——宿主的确定性发布（D12，2.4）。在托管 runner 上这是上下文隔离加单向采集，不是 OS 级写屏障，见 2.4 的「实现现状与偏差」。
 - **为什么共享骨架 + 三 adapter**：三个实例的差异只在输入形态（提取器）、页面形态（契约与模板）与 pin 语义；刷新循环与沙箱机制完全同构。复制三份会让 preflight、hash 核对、mirror 保护等每一处修复都要改三遍并漂移（D13，2.2）。
 
 ## 9. 决策点
@@ -284,12 +351,19 @@ CLI 先行的理由：①紧迫性——现网已在发布 v1.4 过期命令面�
 | CD3 | 数据面 extras 门控（`[milvus]` / `[spark]` / `[ray]`）收录边界 | **按默认安装面收录；extras 门控入口系其它工具的包装入口（用户补充裁决），文档外链被包装工具官方文档（pymilvus / Apache Spark / Ray），不自行撰写包装内容、不独立成页** |
 | CD4 | 与上游 `docs/api-reference.md` 的关系 | **生成器独立**；以其为叙述种子 + parity 互校对象，不做 fork |
 
-### 9.3 已拍板（实现骨架与 Agent 沙箱，2026-12-04）
+### 9.3 已拍板（实现骨架、Agent 沙箱与刷新链路共享范围，2026-12-04 / 12-05）
 
 | # | 决策 | 决定 |
 |---|---|---|
 | D12 | Agent 阶段沙箱形态 | **输入白名单进、只写 sandbox（指定目录）、成品才出、上下文按批控制**；落地细则（用户 2026-12-04 二轮裁决）：`workspace-write + cwd=out`（严于翻译 CI 的 `danger-full-access`）、模型输出为**节点级 prose patch**（不整文件覆盖、不增删 Admonition/示例/表格）、凭据复用 `REST_UPSTREAM_*`；实现参照翻译工作流（site-dir + manifest 白名单 + 确定性 validator + 16k/20k chunk + 付费前 preflight），见 2.4 |
 | D13 | 三实例共享骨架 vs 各写一套 | **共享骨架只有一份（`reference/common/`），产品差异只允许在三个 adapter（提取器 / 页面契约与模板 / pin 解析）**；P1 以 CLI 为宿主上提，Terraform / cloud-sdk 只写 adapter；REST `rest/upstreamDiff` 暂不重构，第二个消费者出现后再提取；禁止第三份拷贝 |
+| D14 | REST ↔ CLI「watchdog → dispatch → refresh → Draft PR」链路共享多少 | **只抽 `common/upstream/{github,testing}.js` 加一小段 semver 助手**（约 250–350 行，纯重构；api-version 头、错误前缀、分页方式以选项承载，不改变现有行为）。**不抽**：`driftReport`（报告 schema 不兼容）、`dispatch`（唯一消费者是 REST；CLI 是否接入见 9.4）、`deliver`（逻辑在 YAML，REST 把 PAT 放进 push URL 另行修复）。`agent-sandbox` 矩阵条目须在同一 PR 收窄，并为 `common/upstream/**` 新增条目。来源：2026-12-05 code-reviewer 深度评审终裁，2026-12-06 按用户指令进入实施。详见 2.5 |
+
+### 9.4 待拍板（开放项）
+
+| 开放项 | 现状 | 建议（不是裁决） |
+|---|---|---|
+| CLI 是否接入自动派发：watchdog 发现新发布版后自动触发 `cli-upstream-refresh.yml` | 未接。watchdog 发现新发布版即 exit 1（故意红，作为行动信号），refresh 仅手动派发。REST 已有自动派发（2.5） | **不接，维持现状**。CLI 换 pin 会改变已发布的命令面：2.0.5 一版就带来 33 个新可见命令和 26 个命令的参数漂移，内容要分批评审；D4 的侧栏改版与 301 也挂在其后。自动派发只会更快堆出 Draft PR，评审量不变，所以应由人触发。若将来接入，须先定两件事：watchdog 漂移时继续 exit 1 还是像 REST 一样只出报告卡；派发闸沿用 REST 的哪几道——`substantiveCount > 0` 对 CLI 没有对应物，需要换成「新版本相对 pin 有结构变化」一类判定 |
 
 ## 10. 风险与缓解
 
