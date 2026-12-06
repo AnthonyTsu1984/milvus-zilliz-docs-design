@@ -96,7 +96,8 @@ packages/docs-tooling/src/lark/                                # 认得 Docs 指
 | 09 | [错误目录](./09-error-catalog.md) | 统一的错误码、提示与应改的文件 | 各场景的“出错时” | Phase 1a 起 |
 | 10 | [SDK Reference：从 web-content 生成（Rust 试点）](./10-sdk-reference.md) | 手册配置、整本手册的生成与 lock、Cloud 差异、接入 Fetch 与上线；草稿，待与文档负责人确认 | [SDK Reference 产品需求](../prd/sdk-reference.md)（草稿） | 待定 |
 | 11 | [中文 Guides 翻译与发布](./11-zh-cn-translation-pipeline.md) | 人审门禁、英文基线、增量翻译、通道提升与逐页切流 | 中文 Guides 迁移与维护 | 试点设计 |
-| 13 | [CLI、Terraform 与 cloud-sdk 参考文档的 Agent 生产](./13-cli-terraform-generated-reference.md) | REST 式 fragments 怎样复用于 zilliz-cli（飞书迁移）、Terraform Provider（绿地）与 zilliz-sdk（Python）：源真相、提取器、生成器、存量迁移、上游刷新与仓库形态裁决 | 独立提案（不对应 Phase 1 场景） | D1–D14 与 CD1–CD4 已拍板，1 项待拍板（CLI 是否接自动派发）；CLI 实例 P0–P3 的代码已合并，Terraform / cloud-sdk 未开工 |
+| 13 | [CLI、Terraform 与 cloud-sdk 参考文档的 Agent 生产](./13-cli-terraform-generated-reference.md) | REST 式 fragments 怎样复用于 zilliz-cli（飞书迁移）、Terraform Provider（绿地）与 zilliz-sdk（Python）：源真相、提取器、生成器、存量迁移、上游刷新与仓库形态裁决 | 独立提案（不对应 Phase 1 场景） | D1–D15 与 CD1–CD4 已拍板，无待拍板项；CLI 实例 P0–P3 的代码已合并并接入自动派发（D15），Terraform / cloud-sdk 未开工 |
+| 14 | [云侧参考共享 upstream loop：watchdog → dispatch → refresh → Draft PR](./14-shared-cloud-reference-upstream-loop.md) | REST / zilliz-cli / Terraform / zilliz-sdk 四 lane 共享的扫描、判定派发、refresh 与 Draft PR 契约：报告 v2、计划 v2、退出码语义、workflow 形状、lane 注册表与适配器接口、TF / SDK 接入清单 | 独立提案（支撑 13 的三实例与 REST 数据面） | D15 已拍板；共享模块随 PR A 落地，REST 迁移与 CLI 接入分两个 PR |
 
 ## 每篇的结构
 
