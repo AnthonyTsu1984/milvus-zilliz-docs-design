@@ -499,7 +499,7 @@ Editing this pull request body does nothing: the executor reads comments only.
 - `packages/docs-tooling/src/shared-docs/core/cloud-discovery.ts`（新增）：页侧（`lock.next` 上游页正文 + metadata → `scanCloudParamText`）、源侧（显式 `Zilliz Cloud only` 标记、文件内声明/模块名 → 语义锚点；lexicon 缺口）、页/源映射、配置规划与 Markdown 报告。纯函数，Git 与文件读取全部由调用方注入。
 - `packages/docs-tooling/src/shared-docs/core/groups.ts`：`sdkRepositoryFor(group)`，约定 `milvus-io/milvus-sdk-<group>`，覆盖表仅 `python: milvus-io/pymilvus`；`guides`/未知组返回 `undefined`。
 - `packages/docs-tooling/src/shared-docs/commands/cloud-discover.ts` + `cli-main.ts`：`shared-docs cloud-discover --shared-docs <group> --repo <docs> --source-repo <sdk> [--source-ref] [--source-track] [--source-repository] --out <dir> [--emit-config] [--json]`；只写 `--out`，组文件前后哈希必须一致。
-- `.github/workflows/shared-docs-cloud-discovery.yml`（新增）：每周 + dispatch；`discover-manual-groups.js` 出矩阵；每组克隆文档上游（blobless，pin 可读）与 SDK 默认分支；未配置组保留 SDK 历史（blobless）以便 bootstrap pin；上传报告 artifact；唯一写步用 `SHARED_DOCS_UPDATE_PAT` 开一个 Draft PR（只加两个文件）。
+- `.github/workflows/shared-docs-cloud-discovery.yml`（新增）：每周 + dispatch；`discover-manual-groups.js` 出矩阵；每组克隆文档上游（blobless，pin 可读）与 SDK 默认分支；未配置组保留 SDK 历史（blobless）以便 bootstrap pin；上传报告 artifact；唯一写步用内置 `GITHUB_TOKEN` 开一个 Draft PR（作者 `github-actions[bot]`，只加两个文件），并显式 dispatch `site-validation` / `shared-docs-validate` / `localized-docs-validate`（bot PR 不触发 `pull_request`）。
 - `scripts/docs-workflow/test-matrix.json`、`.claude/specs/2026-08-31-docs-workflow-code-test-matrix.md`、`deploy/contracts/path-filters.json`、`scripts/sdk-reference-workflow.test.js`、`scripts/validate-workflow-policy.js`：新工作流路径与 writer inventory 同上落齐。
 - `runbook/shared-docs-cloud-discovery.md`、`README.md`、`packages/docs-tooling/src/shared-docs/README.md`：lane 操作手册与共享基座 onboarding 说明。
 
@@ -513,8 +513,8 @@ Editing this pull request body does nothing: the executor reads comments only.
 
 **安全与降级。**
 
-- 无模型、无 API key；分析步 `contents: read` + `persist-credentials: false`；PAT 仅出现在交付步。
-- 组级 `fail-fast: false`；SDK 仓不可达时该组失败、其他组继续；pin 不可读 → presence `unknown`、不提案；扫描触顶 → `truncated: true`；缺 PAT → 报告保留、交付步显式失败。
+- 无模型、无 API key；分析步 `persist-credentials: false`；唯一写步用内置 `GITHUB_TOKEN`（bot 作者）并显式 dispatch 校验；该 lane 只读 public SDK 仓，私有 SDK 才需要独立只读凭据（D9）。
+- 组级 `fail-fast: false`；SDK 仓不可达时该组失败、其他组继续；pin 不可读 → presence `unknown`、不提案；扫描触顶 → `truncated: true`；交付 token 无写权限 → 报告保留、交付步显式失败；PR 已开但 dispatch 失败 → 按 runbook 对已开 PR 补发，不重跑 job。
 
 **验收。**
 

@@ -232,7 +232,7 @@ watchers:
 **安全边界**：
 
 - 发现与配置组装完全确定性，无模型、无 API key；分析步 `contents: read`、`persist-credentials: false`。
-- 唯一写步是交付 Draft PR 的 PAT 步骤；不写 master/dev、不合并。
+- 唯一写步用内置 `GITHUB_TOKEN` 交付 Draft PR，作者是 `github-actions[bot]`；bot-authored PR 不触发 `pull_request`，因此交付步显式 dispatch `site-validation` / `shared-docs-validate` / `localized-docs-validate`。不写 master/dev、不合并。该 lane 只读 public SDK 仓，无需 PAT；私有 SDK 才需要独立只读凭据（D9）。
 - 组级失败隔离（矩阵 `fail-fast: false`）；pin 不可读时 presence 为 `unknown`，不生成提案；扫描触顶标 `truncated`，不当作 all-clear。
 
 ---
@@ -249,7 +249,7 @@ watchers:
 | 发现层：SDK 克隆或默认分支解析失败 | 该组 job 失败，矩阵 `fail-fast: false` 让其他组继续；报告 artifact 保留 | 单组接入问题不拖垮全量巡检 |
 | 发现层：上游 `lock.yaml` pin 不可读 | 页 presence 降为 `unknown`，不生成配置提案 | 不以未证明的“页不存在”去登记会撞 `CONFIG_SLUG_DUPLICATE` 的页 |
 | 发现层：扫描触达文件/字节上限 | 报告 `truncated: true`，继续输出已扫结果 | 不把触顶报告当成“没有云侧内容” |
-| 发现层：缺少交付 PAT | 报告与 artifact 保留，交付步显式失败，不推送任何分支 | 配置提案可从 artifact 人工重放 |
+| 发现层：交付 token 无写权限，或 PR 创建后的 validation dispatch 失败 | token 无写权限时报告与 artifact 保留、不推送；PR 已创建但 dispatch 失败时按 runbook 对已开 PR 补发 `dispatch-pr-validation.js` 与 `localized-docs-validate`，不要重跑 discovery job（单飞会跳过且会二次 push） | 配置提案可从 artifact 人工重放 |
 
 ---
 
