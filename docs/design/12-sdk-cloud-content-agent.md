@@ -4,9 +4,9 @@
 
 本篇承接 [10 SDK Reference](./10-sdk-reference.md) 中“源码比对或 agent 生成更新 PR 的自动化后续再接，不进入本期 Fetch”的留白，并与 [06 上游变化的发现与影响报告](./06-upstream-changes.md)、[08 工作流与权限](./08-workflows-and-permissions.md) 及 `zdoc` 中已投产的 `rest-upstream-refresh` 保持一致的确定性校验与人工裁决原则。工程工作包拆解与验收见 [全 SDK 云侧内容提案 Agent 实施计划](../implementation/sdk-cloud-content-agent.md)。
 
-**参与方**：`zdoc` 工具链（`packages/docs-tooling/src/shared-docs/`、`scripts/docs-workflow/`）、GitHub Actions（`shared-docs-manual-update.yml`、新建 `shared-docs-cloud-pages-refresh.yml`）、文档工程师与 SDK 维护者（人工审核与裁决）。
+**参与方**：`zdoc` 工具链（`packages/docs-tooling/src/shared-docs/`、`scripts/docs-workflow/`）、GitHub Actions（`shared-docs-manual-update.yml`、`shared-docs-cloud-pages-refresh.yml`、新增 `shared-docs-cloud-discovery.yml`）、文档工程师与 SDK 维护者（人工审核与裁决）。
 
-**状态**：2026-12-02 基于 `zdoc` `origin/master`（`69a79fbd8c`）完成代码评审与初版设计，待评审并按阶段实施。
+**状态**：2026-12-02 基于 `zdoc` `origin/master`（`69a79fbd8c`）完成代码评审与初版设计；2026-12-07 增补前置发现层（Discovery）与 D16，并同步 `zdoc` 实现与 runbook。
 
 ---
 
@@ -40,9 +40,19 @@
 
 ## 总体分层架构
 
-为兼顾落地速度、确定性护栏与全 SDK 通用性，系统拆为三层：
+为兼顾落地速度、确定性护栏与全 SDK 通用性，系统由三个既有层与一个**前置发现层**组成：
 
 ```text
+层 D · 云专有面发现（Discovery，共享基座；详见约定 8）
+  输入：shared-docs/*/manual.yaml（经 discover-manual-groups.js 枚举）+ 组 lock.yaml 两个上游 pin
+       + SDK 默认分支 HEAD（repository 由 sdkRepositoryFor 约定/覆盖表解析，无需每组配置）
+  扫描：上游页正文 + manual 元数据 → 共享 cloud lexicon；
+       SDK 源码 → 显式 `Zilliz Cloud only` 标记 + 声明符号 + lexicon 缺口
+  输出：
+       ├─ cloud-discovery.json/.md（只读报告：页候选 / 已覆盖面 / 无页云面 / 词典缺口）
+       └─ 未配置组：一个 Draft PR，仅新增 cloud-source.yaml + cloud-source.lock.yaml
+          （bootstrap pin 让合并后的首轮层 2 直接看到整面）
+
 层 0 · 底座修复与多 SDK 调度（所有 SDK 的前置条件）
   ├─ manual-page.ts：消费 inspected.manualChannels，恢复 filterContent 与 transformSources 溯源
   ├─ build.ts：将 shared.transformContentFiles 纳入手册记录 record.config.files 摘要
@@ -188,6 +198,42 @@ watchers:
   - 每次运行单组最多检视 `MAX_CHANGED_PAGES = 30` 个变更页（可配置），按优先级截断：`changedWithTransforms`（挂了 `transforms` 的页） > 触发 `product-names` warning 或新增硬编码的页 > 云差异高频模块（`Client/`、`Authentication/`、`Collections/`、`DataImport/`、`Snapshot/`） > 其余变更页。超限页面记入报告 `truncatedPages` 交由人工查看。
   - 所有 LLM 步骤设严格超时（默认 5 分钟/批，最多 3 次重试），失败即降级退出 0，绝不导致确定性 lock 更新失败。
 
+### 8. 前置发现层（Discovery）
+
+**盲区**：层 1 的 unit 只来自 `manual.yaml#transforms`，层 2 只来自 `cloud-source.yaml` 的 watchers × `cloud_pages`；未配置组（每个新 SDK 的首日）对两层都不可见。CA-WP9 的“云页候选”审计本身要求 `manual.yaml` + `cloud-source.yaml` + `cloud-source.lock.yaml` 三件套，形成“先有配置才能发现配置”的死结。
+
+**目标**：在共享基座里加一个组/语言无关的发现步骤，对所有 manual-layout 组（含未来注册的 SDK；`guides` 是 pages 布局，不在内）产出只读报告；对未配置组自动生成最小配置提案 PR，人合并 = 采纳（D4）。
+
+**扫描面**：
+
+- **页侧**：组 `lock.next` pin 上的全部上游页正文 + `manual.yaml` metadata，跑共享 `cloud-param-lexicon.yaml`；已 `exclude`、已 `transforms`、已登记 `cloud_pages` 的页不报。
+- **源侧**：SDK 默认分支 HEAD 的源码树。显式 `Zilliz Cloud only`（大小写不敏感）是高精度信号，取文件内声明与模块名生成语义锚点；仅含云词汇但无标记的标识符进入 lexicon 缺口队列，不单独进配置提案。
+- **输出**：`cloud-discovery.json` / `.md`，含 `read_only: true`、源 `{repository, track, ref, sha, pinned:false}`、页候选、源面（`already-documented` / `new-cloud-page`）、词典缺口、提议配置与锚点 `file:line` 证据。
+
+**组与源仓库解析（零每组配置）**：
+
+- 组枚举复用 `scripts/docs-workflow/discover-manual-groups.js`（`shared-docs/*` + `registry.ts` 交叉校验），新组注册后自动进入矩阵。
+- `core/groups.ts#sdkRepositoryFor`：约定 `milvus-io/milvus-sdk-<group>`，覆盖表只登记例外（`python: milvus-io/pymilvus`）；`guides`/未知组返回 `undefined`，跳过源侧。默认分支在运行时解析并记录，不硬编码。
+
+**配置提案（每组每轮一个 Draft PR）**：
+
+- 仅当组内没有 `cloud-source.yaml`、且存在 `new-cloud-page` 候选时生成；一个组一轮一个 PR，分支 `shared-docs-cloud-discovery/<group>-<sha12>`，同组已有 open 发现 PR 时抑制。
+- 只新增两个文件：`cloud-source.yaml`（一个 source + 每页一个 watcher，`symbols` 仅取 lexicon 能在同文件证明的类，`discovery: true`）与 `cloud-source.lock.yaml`；**不写 `manual.yaml`、不写 `content/`、不写页正文**。新页仍由层 2 以 `new_page: true` 起草、人工登记（D4）。
+- 生成结果必须过真实 `parseCloudSourceConfig` / `parseCloudSourceLock` / `validateCloudSourceLockShape` / `resolveCloudSourceWatches`，并证明候选页在两个上游 pin 都不存在、basename 不与上游冲突（防 `CONFIG_SLUG_DUPLICATE`）。
+- 已配置组只出报告，绝不改写人工声明面。
+
+**bootstrap pin（让首轮层 2 真正出稿）**：
+
+- 层 2 的 unit 来自 diff 归因；若新 watcher 的 lock 钉在扫描 HEAD，首轮 diff 为空，新页要等 SDK 下次变更才可能起草。
+- 因此未配置组的 SDK clone 保留提交历史（blobless），lock 钉到**最早引入被监视文件的那次提交的父提交**；首轮 diff 即包含整个新面，层 2 可立即起草。被监视文件由根提交引入时退化为根提交，历史不可得（浅克隆边界）时退化为扫描 HEAD；报告中标 `Bootstrap pin`。
+- 首轮 staged 后 lock 正常前进到复核 HEAD，不回退。
+
+**安全边界**：
+
+- 发现与配置组装完全确定性，无模型、无 API key；分析步 `contents: read`、`persist-credentials: false`。
+- 唯一写步是交付 Draft PR 的 PAT 步骤；不写 master/dev、不合并。
+- 组级失败隔离（矩阵 `fail-fast: false`）；pin 不可读时 presence 为 `unknown`，不生成提案；扫描触顶标 `truncated`，不当作 all-clear。
+
 ---
 
 ## 出错时
@@ -198,7 +244,11 @@ watchers:
 | 模型输出非法 JSON、编造不存在文件路径、越权字段 | 按条丢弃并记入 `rejected`，其余合法条目继续处理 | 单条降级人工审阅，不拖垮整批 |
 | 提案生成的 `content/*.md` 未通过 `planTransforms` / `shared-docs build` / `checkProductNames` | 自动回滚该文件暂存，降级为 `cloud-proposals.json` 与 PR body 中的失败诊断项 | 候选 PR 仍可保持绿灯，不带入坏片段 |
 | 上游删改 `doc:block:<id>` 导致 `TRANSFORM_TARGET_NOT_FOUND` | `update-manual` / `shared-docs build` 照常 fail-closed，Agent 额外在报告中给出新旧位置对照与修复建议 | 阻断合并直到人工修复 `manual.yaml` 或上游恢复块 |
-| `cloud-source.yaml` 缺失或语法错误 | 缺失 = 该 SDK 组跳过层 2；存在但非法 = CI 配置校验失败（`CONFIG_*`） | 新 SDK 可渐进接入层 2，不强制首日配置 |
+| `cloud-source.yaml` 缺失或语法错误 | 缺失 = 该 SDK 组跳过层 2，改由发现层报候选并生成配置提案；存在但非法 = CI 配置校验失败（`CONFIG_*`） | 新 SDK 可渐进接入层 2，不强制首日配置 |
+| 发现层：SDK 克隆或默认分支解析失败 | 该组 job 失败，矩阵 `fail-fast: false` 让其他组继续；报告 artifact 保留 | 单组接入问题不拖垮全量巡检 |
+| 发现层：上游 `lock.yaml` pin 不可读 | 页 presence 降为 `unknown`，不生成配置提案 | 不以未证明的“页不存在”去登记会撞 `CONFIG_SLUG_DUPLICATE` 的页 |
+| 发现层：扫描触达文件/字节上限 | 报告 `truncated: true`，继续输出已扫结果 | 不把触顶报告当成“没有云侧内容” |
+| 发现层：缺少交付 PAT | 报告与 artifact 保留，交付步显式失败，不推送任何分支 | 配置提案可从 artifact 人工重放 |
 
 ---
 
@@ -221,6 +271,11 @@ watchers:
 
 ## 验收
 
+- **前置发现（层 D）**：
+  - 在 `rust` 真实源码树与 `web-content` pin 上跑发现：唯一新页候选 `Client/GlobalCluster.md`，`session` / bulk import 报“已由上游文档覆盖”，生成的 `cloud-source.yaml` + lock 通过真实 parser；bootstrap pin 指向首引入提交的父提交，首轮层 2 diff 覆盖整个新面；
+  - 已配置组（`node`）只出报告、`proposal: null`；
+  - 合成组（仅 `manual.yaml` + 一个显式 Cloud-only 的 SDK 文件、无 `cloud-source.yaml`）产出一个 watcher 与可解析的 config/lock，且组文件字节不变；
+  - `guides` 等无 SDK 仓的组被跳过；源仓不可达 / pin 不可读 / 扫描触顶均按“出错时”表降级。
 - **底座修复（层 0）**：
   - `manual-page.ts` 单测证明带 `transforms` 的页面经过 `filterContent` 且 `checkProductNames` 收到 `transformSources`；
   - `build.ts` 单测证明仅修改一个 transform 片段文件时，`record.config.files` 摘要必然变化；

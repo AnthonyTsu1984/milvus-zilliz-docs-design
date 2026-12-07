@@ -54,6 +54,9 @@
      ▼
   CA-WP7 (PR 回复驱动裁决：部分/全部同意提案 → 确定性落盘 + 构建证明 + channel 登记)
 
+阶段 3 · 前置发现（Discovery，共享基座；依赖 CA-WP4 / CA-WP9）
+  CA-WP11 (cloud-discover：页/源扫描 + 词典缺口 + 未配置组配置提案 + bootstrap pin)
+
 横切 · 模型写作沙箱（CA-WP8，同时改造 CA-WP2 与 CA-WP5 的写作方式）
   CA-WP2 ─┐
   CA-WP5 ─┴──► CA-WP8 (写作走沙盒目录 + 有界修复回路 + 上下文按文件装载)
@@ -80,6 +83,7 @@ CA-WP9 是对 **CA-WP4/WP5/WP6 归因模型的升级**：现行 watcher 以文�
 | **CA-WP8** | 模型写作沙箱：写作走指定目录 + 有界修复回路 + 上下文按文件装载 | CA-WP2, CA-WP5 | `zdoc` PR（共享 helper + 两条 lane 改造 + 单测） | 中（2 天） |
 | **CA-WP9** | 云专有参数词表 + 启发式归因（scope/binding 分离、语义锚点、T0/T1/T2、页面清点） | CA-WP4, CA-WP5, CA-WP6；与 CA-WP8 顺序合并 | `zdoc` PR（9a 只读审计 / 9b 适配器 / 9c node 迁移；core + adapter + 脚本 + 单测） | 中（2–3 天） |
 | **CA-WP10** | 提案 lane 的收尾闭环：有界并发 + 墙钟预算（部分交付）、悬挂 PR 提醒与 manual lane 的 degraded 摘要、审计四表接进 lane 的 artifact/PR body、D4 候选拆表 | CA-WP7, CA-WP9 | `zdoc` PR（两条 propose lane + watchdog/manual 工作流 + 审计候选分类 + 单测） | 小（1 天） |
+| **CA-WP11** | 共享基座云专有面发现（`cloud-discover`）：页/源扫描、词典缺口、未配置组配置提案、bootstrap pin | CA-WP4, CA-WP9, CA-WP10 | `zdoc` PR（core 扫描/配置规划 + CLI + 工作流 + runbook + 矩阵/单测） | 中（2 天） |
 
 ---
 
@@ -484,6 +488,43 @@ Editing this pull request body does nothing: the executor reads comments only.
 
 ---
 
+### 阶段 3：前置发现（Discovery，共享基座）
+
+#### CA-WP11：`cloud-discover`——未配置组的云专有面发现与配置提案
+
+**背景。** 层 1 的 unit 只由 `manual.yaml#transforms` 生成，层 2 的 unit 只由 `cloud-source.yaml` 的 watchers × `cloud_pages` 生成；CA-WP9 的云页候选审计又要求这两份文件先存在。新 SDK 因此存在“先有配置才能发现配置”的死结。WP11 在共享基座补一个确定性的发现步骤，覆盖所有 manual-layout 组（含未来注册的 SDK），并对未配置组生成最小配置提案 PR。
+
+**交付形态。** `zdoc` PR：
+
+- `packages/docs-tooling/src/shared-docs/core/cloud-discovery.ts`（新增）：页侧（`lock.next` 上游页正文 + metadata → `scanCloudParamText`）、源侧（显式 `Zilliz Cloud only` 标记、文件内声明/模块名 → 语义锚点；lexicon 缺口）、页/源映射、配置规划与 Markdown 报告。纯函数，Git 与文件读取全部由调用方注入。
+- `packages/docs-tooling/src/shared-docs/core/groups.ts`：`sdkRepositoryFor(group)`，约定 `milvus-io/milvus-sdk-<group>`，覆盖表仅 `python: milvus-io/pymilvus`；`guides`/未知组返回 `undefined`。
+- `packages/docs-tooling/src/shared-docs/commands/cloud-discover.ts` + `cli-main.ts`：`shared-docs cloud-discover --shared-docs <group> --repo <docs> --source-repo <sdk> [--source-ref] [--source-track] [--source-repository] --out <dir> [--emit-config] [--json]`；只写 `--out`，组文件前后哈希必须一致。
+- `.github/workflows/shared-docs-cloud-discovery.yml`（新增）：每周 + dispatch；`discover-manual-groups.js` 出矩阵；每组克隆文档上游（blobless，pin 可读）与 SDK 默认分支；未配置组保留 SDK 历史（blobless）以便 bootstrap pin；上传报告 artifact；唯一写步用 `SHARED_DOCS_UPDATE_PAT` 开一个 Draft PR（只加两个文件）。
+- `scripts/docs-workflow/test-matrix.json`、`.claude/specs/2026-08-31-docs-workflow-code-test-matrix.md`、`deploy/contracts/path-filters.json`、`scripts/sdk-reference-workflow.test.js`、`scripts/validate-workflow-policy.js`：新工作流路径与 writer inventory 同上落齐。
+- `runbook/shared-docs-cloud-discovery.md`、`README.md`、`packages/docs-tooling/src/shared-docs/README.md`：lane 操作手册与共享基座 onboarding 说明。
+
+**配置提案契约。**
+
+- 仅当组内无 `cloud-source.yaml` 且存在 `new-cloud-page` 候选时生成；一组一轮一个 PR，分支 `shared-docs-cloud-discovery/<group>-<sha12>`，同组已有 open 发现 PR 时抑制。
+- 只新增 `cloud-source.yaml` + `cloud-source.lock.yaml`；`sources` 为一个 source（repository/track + 最小公共 glob），每页一个 watcher（`paths` = 该页全部源文件，`symbols` 仅取 lexicon 分类且在同文件证明的类，`discovery: true`）。
+- 生成结果必须过真实 `parseCloudSourceConfig` / `parseCloudSourceLock` / `validateCloudSourceLockShape` / `resolveCloudSourceWatches`；候选页必须在两个上游 pin 都不存在且 basename 不与上游冲突（`CONFIG_SLUG_DUPLICATE` 预检）。
+- **bootstrap pin**：lock 钉到最早引入被监视文件的那次提交的父提交（不可得时退化为根提交；浅克隆无历史时退化为扫描 HEAD），让首轮层 2 的 diff 覆盖整个新面；报告与 PR body 标注 `Bootstrap pin`。
+- 已配置组只出报告，绝不改写人工声明面；`manual.yaml`、`content/`、页正文一律不写。
+
+**安全与降级。**
+
+- 无模型、无 API key；分析步 `contents: read` + `persist-credentials: false`；PAT 仅出现在交付步。
+- 组级 `fail-fast: false`；SDK 仓不可达时该组失败、其他组继续；pin 不可读 → presence `unknown`、不提案；扫描触顶 → `truncated: true`；缺 PAT → 报告保留、交付步显式失败。
+
+**验收。**
+
+- `rust` 实弹：`Client/GlobalCluster.md` 为唯一新页候选；`session`/bulk import 报“已由上游文档覆盖”；config/lock 通过真实 parser；bootstrap pin 指向首引入提交的父提交（`ce8818a9`），首轮 diff 覆盖 2176 行。
+- `node` 负例：已有 `cloud-source.yaml` → `proposal: null`。
+- 合成组：仅 `manual.yaml` + 一个显式 Cloud-only 的 SDK 文件、无配置 → 一个 watcher、config 可解析、组文件字节不变。
+- `guides` 跳过；源仓不可达 / pin 不可读 / 触顶按设计降级。
+
+---
+
 ## 4. 通用门禁与安全铁律（所有工作包必须遵守）
 
 1. **路径与测试矩阵闭环**：每张 PR 对所有改动路径运行 `pnpm test:for-change -- <changed-path>...`；若出现未映射路径，必须在同一 PR 补齐 `scripts/docs-workflow/test-matrix.json` 并通过 `pnpm test:workflow-matrix` 与 `pnpm test:workflow-policy`。
@@ -509,3 +550,4 @@ Editing this pull request body does nothing: the executor reads comments only.
 | D8 | 模型写作的形态：整段回传 JSON，还是写文件？ | **写文件**：每个写作单元一个沙盒目录，只放声明的只读素材，模型只写 `draft.md`，只采集 `draft.md`，验证在工作区之外跑，失败进有界修复回路；超预算**拆单元**而不是截断。参照 `scripts/translation/agenticProvider.js` 的既有实现。注意其真实强制力是**上下文隔离而非写屏障**（生产用 `danger-full-access`），安全性靠下游闸兜底。 | CA-WP2 / CA-WP5 / CA-WP8 |
 | D9 | 私有 SDK 源码仓的凭据如何配置？ | **独立只读凭据，绝不复用交付 PAT**（用户拍板："可以加，需要时提醒我就好"）。今天的 `web-content` 与 `milvus-sdk-node` 都是 public，克隆全程匿名、`contents: read` + `persist-credentials: false`、零云侧凭据；将来私有仓的读凭据必须与交付写 PAT 分离，否则一个能读私有源码的 secret 顺带拥有推分支的 write 权限，"分析无写能力"的隔离失效。 | CA-WP6 / 未来 SDK 接入 |
 | D10 | watcher 的归因模型：继续按文件 glob，还是引入语义锚点与启发式发现？ | **语义锚点 + 启发式发现**：scope（repo/track/paths）与页绑定分离；每页声明 `symbols: [semantic:*]`；逐 hunk 按 T0 精确 / T1 启发（云倾向分数≥阈值，未入词表也可发现）/ T2 文件兜底归因，每页只带命中它的 hunk；T1 只产生候选与"待归类"提案，**绝不自动改配置或登记新页**。理由是纯文件 glob 同时会"一文件变更拉整组页"（糙）和"云参数在未列文件里就永远漏"（实证 `MilvusClient.session` 与 `Client/session.md`）。 | CA-WP4 / CA-WP5 / CA-WP6 / CA-WP9 |
+| D16 | 未配置组是否由 Agent 自动生成 `cloud-source.yaml` 提案？ | **是：每组每轮一个 Draft PR，只加两个文件，人合并 = 采纳**（用户拍板）。发现层只对“没有 `cloud-source.yaml`、且有显式 `Zilliz Cloud only` 无页候选”的组生成；只加 `cloud-source.yaml` + `cloud-source.lock.yaml`，不写 `manual.yaml`、`content/` 或页正文；同组已有 open 发现 PR 时抑制；已配置组只出报告。lock 用 bootstrap pin（最早引入被监视文件的提交的父提交），让合并后的首轮层 2 直接看到整个新面并起草 `new_page` 提案。生成字节全确定性、无模型、无 API key；采纳仍由人合并 PR 决定（与 D4 一致）。理由是未配置的新 SDK 对两层都不可见，而要求人先手写配置等于把“发现”退回人工。 | CA-WP11 |
