@@ -226,6 +226,7 @@ watchers:
 
 - 层 2 的 unit 来自 diff 归因；若新 watcher 的 lock 钉在扫描 HEAD，首轮 diff 为空，新页要等 SDK 下次变更才可能起草。
 - 因此未配置组的 SDK clone 保留提交历史（blobless），lock 钉到**最早引入被监视文件的那次提交的父提交**；首轮 diff 即包含整个新面，层 2 可立即起草。被监视文件由根提交引入时退化为根提交，历史不可得（浅克隆边界）时退化为扫描 HEAD；报告中标 `Bootstrap pin`。
+- **bootstrap watcher 是 path-only**：层 2 的锚点闸在 lock pin 上探测 `symbols`，而 pin 早于文件存在，声明锚点必然 `CLOUD_SOURCE_SYMBOL_NOT_FOUND`。因此这类 watcher 省略 `symbols`，首轮由 `paths`（T2）归因；文件在后续 pin 上存在后，人可在配置里补锚点。
 - 首轮 staged 后 lock 正常前进到复核 HEAD，不回退。
 
 **安全边界**：
